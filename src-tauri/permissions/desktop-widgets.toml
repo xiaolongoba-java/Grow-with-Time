@@ -4,6 +4,7 @@ description = "Show, hide, and toggle desktop widget windows from the main app."
 commands.allow = [
   "show_desktop_widgets",
   "show_dashboard_strip",
+  "show_calendar_widget",
   "toggle_desktop_widgets",
   "apply_desktop_widget_layer",
 ]

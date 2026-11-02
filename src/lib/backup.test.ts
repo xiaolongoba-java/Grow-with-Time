@@ -47,8 +47,12 @@ describe("backup coverage", () => {
       "timers",
       "daily_reflections",
       "inspirations",
+      "inspiration_collections",
       "future_letters",
       "anniversaries",
+      "habit_exceptions",
+      "ledger_recurring",
+      "ledger_recurring_occurrences",
     ]) {
       expect(source).toContain(`SELECT * FROM ${table}`);
       expect(source).toContain(`INSERT INTO ${table}`);
@@ -59,7 +63,7 @@ describe("backup coverage", () => {
     expect(source).toContain("goal_contribution");
     expect(source).toContain("task.flexible ?? 1");
     expect(source).toContain("schedule_locked");
-    expect(source).toContain("version: 8");
+    expect(source).toContain("version: 9");
     expect(source).toContain("ledgerTransactions");
     expect(source).toContain("DELETE FROM goal_entries WHERE source_type IN ('task','habit')");
     expect(source).not.toContain("karmaLedger");

@@ -15,6 +15,9 @@ function task(partial: Partial<Task> & Pick<Task, "id" | "title">): Task {
     priority: 3,
     status: "pending",
     due_date: null,
+    plan_date: null,
+    plan_start: null,
+    plan_end: null,
     due_time: null,
     end_time: null,
     sort_order: 0,
@@ -51,6 +54,7 @@ describe("weeklyChecklist", () => {
   });
 
   it("detects tasks by due_date / my_day / completed_at", () => {
+    expect(isTaskInWeek(task({ id: "planned", title: "plan", plan_date: "2026-08-12", due_date: "2026-09-01" }), "2026-08-10", "2026-08-16")).toBe(true);
     expect(
       isTaskInWeek(
         task({ id: "1", title: "a", due_date: "2026-08-11" }),

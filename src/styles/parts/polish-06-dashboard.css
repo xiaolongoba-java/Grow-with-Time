@@ -1101,6 +1101,19 @@ html[data-platform="windows"] .dashboard-strip {
   gap: 9px;
   padding: 10px 12px 8px;
 }
+.dash-grid-today { display: none; }
+.dashboard-strip.is-grid .dashboard-strip-body { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+.dashboard-strip.is-grid .dash-panel { display: none; }
+.dashboard-strip.is-grid :is(.dash-grid-today, .dash-calendar, .dash-memos, .dash-habits) { display: flex; }
+.dashboard-strip.is-grid .dash-grid-today { order: 0; }
+.dashboard-strip.is-grid .dash-calendar { order: 1; }
+.dashboard-strip.is-grid .dash-memos { order: 2; }
+.dashboard-strip.is-grid .dash-habits { order: 3; }
+.dashboard-strip.is-grid .dashboard-strip-quote { display: none; }
+.dash-grid-today ul { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; }
+.dash-grid-today li { border-bottom: 1px solid rgba(255,255,255,.09); }
+.dash-grid-today li button { width: 100%; padding: 7px 4px; border: 0; overflow: hidden; color: inherit; background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-size: 12px; }
+.dash-grid-today > button { align-self: flex-start; border: 0; color: #91c9ff; background: transparent; cursor: pointer; }
 
 .dash-panel {
   gap: 6px;

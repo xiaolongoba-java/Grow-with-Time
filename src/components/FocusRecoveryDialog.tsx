@@ -63,7 +63,9 @@ export function FocusRecoveryDialog() {
           <button type="button" className="page-close-btn" aria-label="关闭" disabled={busy} onClick={() => run("abandon")}>×</button>
         </div>
         <p className="create-task-hint">
-          {pending.canContinue
+          {pending.session.mode === "flowtime"
+            ? `上次 Flowtime 自由专注已中断，可按最后活动时间结算（约 ${activityMinutes} 分钟），或放弃这段记录。`
+            : pending.canContinue
             ? `还可以继续约 ${minutes} 分钟。也可以按最后活动时间结算（约 ${activityMinutes} 分钟），或按计划时长结算（约 ${plannedMinutes} 分钟）。`
             : `计划时间已经过了。可以按最后活动时间结算（约 ${activityMinutes} 分钟），或按计划时长结算（约 ${plannedMinutes} 分钟）。`}
         </p>
@@ -79,9 +81,9 @@ export function FocusRecoveryDialog() {
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => run("settle_activity")}>
             按最后活动时间结算
           </button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => run("settle_planned")}>
+          {pending.session.mode !== "flowtime" ? <button type="button" className="btn-ghost" disabled={busy} onClick={() => run("settle_planned")}>
             按计划时长结算
-          </button>
+          </button> : null}
           {pending.canContinue ? (
             <button type="button" className="btn-primary" disabled={busy} onClick={() => run("continue")}>
               继续专注

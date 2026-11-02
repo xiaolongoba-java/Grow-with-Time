@@ -7,7 +7,7 @@ import type {
   TaskTemplate,
 } from "@/types";
 import { createId, nowIso } from "@/lib/dates";
-import { getDb } from "./client";
+import { getDb, type DatabaseClient } from "./client";
 
 /* Projects and reusable task templates */
 export async function fetchProjects(): Promise<Project[]> {
@@ -134,8 +134,8 @@ export async function updateMilestone(
   await db.execute("UPDATE milestones SET title = $1, due_date = $2 WHERE id = $3", [title, dueDate || null, id]);
 }
 
-export async function fetchTaskTemplates(): Promise<TaskTemplate[]> {
-  const db = await getDb();
+export async function fetchTaskTemplates(client?: DatabaseClient): Promise<TaskTemplate[]> {
+  const db = client ?? await getDb();
   return db.select<TaskTemplate[]>(
     "SELECT * FROM task_templates ORDER BY updated_at DESC",
   );

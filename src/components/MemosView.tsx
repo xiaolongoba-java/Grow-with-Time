@@ -23,6 +23,8 @@ function memoPreview(memo: Memo): string {
 
 export function MemosView() {
   const setToast = useAppStore((state) => state.setToast);
+  const searchTarget = useAppStore((state) => state.searchTarget);
+  const clearSearchTarget = useAppStore((state) => state.clearSearchTarget);
   const [memos, setMemos] = useState<Memo[]>([]);
   const [keyword, setKeyword] = useState("");
   const [listMode, setListMode] = useState<"active" | "archived">("active");
@@ -55,6 +57,18 @@ export function MemosView() {
   };
 
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (searchTarget?.kind !== "memo") return;
+    const memo = memos.find((item) => item.id === searchTarget.id);
+    if (!memo) return;
+    if (dirty && !window.confirm("当前备忘录有未保存的修改，确定打开搜索结果吗？")) {
+      clearSearchTarget();
+      return;
+    }
+    setListMode(memo.archived ? "archived" : "active");
+    applyMemo(memo);
+    clearSearchTarget();
+  }, [searchTarget, memos, clearSearchTarget, dirty]);
   useEffect(() => {
     if (editing && editorRef.current) editorRef.current.innerHTML = sanitizeRichText(content);
   }, [editing, selectedId]);

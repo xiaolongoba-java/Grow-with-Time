@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { listen } from "@tauri-apps/api/event";
 import { notifyWidgetError, openMainWindow, runWidgetAction } from "@/lib/openMainWindow";
 import type { NavId } from "@/types";
 import ReactMarkdown from "react-markdown";
@@ -16,7 +17,7 @@ import {
 } from "@/lib/anniversaries";
 import { isOverdue, todayDateString } from "@/lib/dates";
 import { bindVisibleDataRefresh, emitDataChanged } from "@/lib/widgetRefresh";
-import { restoreWidgetPosition } from "@/lib/widgetWindow";
+import { restoreWidgetPosition, toggleWidgetEdge } from "@/lib/widgetWindow";
 import type { Anniversary, Memo, Task } from "@/types";
 
 type WidgetKind = "calendar" | "today" | "memo";
@@ -90,8 +91,13 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
     value.setHours(0, 0, 0, 0);
     return value;
   });
+  const [calendarView, setCalendarView] = useState<"month" | "week">(() =>
+    localStorage.getItem("minimal.widget.calendar-view") === "week" ? "week" : "month",
+  );
+  const [selectedDay, setSelectedDay] = useState(todayDateString);
   const [busy, setBusy] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [edgeSide, setEdgeSide] = useState<"left" | "right" | null>(null);
   const [privacyMode, setPrivacyMode] = useState(false);
   const [widgetColor, setWidgetColor] = useState(() => {
     try {
@@ -140,9 +146,17 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
     const unbind = bindVisibleDataRefresh(() => refresh(), { fallbackMs: 30_000 });
     const current = getCurrentWebviewWindow();
     const positionKey = `minimal.widget.position.${kind}`;
+    localStorage.removeItem(`${positionKey}.edge`);
     void restoreWidgetPosition(current, positionKey);
     let unlistenMoved: (() => void) | undefined;
+    let unlistenExpand: (() => void) | undefined;
+    void listen("widget:expand-edge", () => {
+      if (localStorage.getItem(`${positionKey}.edge`)) {
+        void toggleWidgetEdge(current, positionKey).then(setEdgeSide);
+      }
+    }).then((stop) => { unlistenExpand = stop; });
     void current.onMoved(({ payload }) => {
+      if (localStorage.getItem(`${positionKey}.edge`)) return;
       localStorage.setItem(
         positionKey,
         JSON.stringify({ x: payload.x, y: payload.y }),
@@ -153,6 +167,7 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
     return () => {
       unbind();
       unlistenMoved?.();
+      unlistenExpand?.();
       delete document.documentElement.dataset.desktopWidget;
       delete document.body.dataset.desktopWidget;
     };
@@ -184,17 +199,13 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
     [anniversaries, today],
   );
 
-  const anniversaryMonthDates = useMemo(
-    () =>
-      anniversaryDatesInMonth(
-        anniversaries,
-        month.getFullYear(),
-        month.getMonth(),
-      ),
-    [anniversaries, month],
-  );
-
   const calendarDays = useMemo(() => {
+    if (calendarView === "week") {
+      const selected = new Date(`${selectedDay}T12:00:00`);
+      const offset = (selected.getDay() + 6) % 7;
+      const start = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - offset);
+      return Array.from({ length: 7 }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index));
+    }
     const year = month.getFullYear();
     const monthIndex = month.getMonth();
     const firstWeekday = new Date(year, monthIndex, 1).getDay();
@@ -205,24 +216,41 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
       value.setDate(start.getDate() + index);
       return value;
     });
-  }, [month]);
+  }, [month, calendarView, selectedDay]);
+
+  const visibleAnniversaryDates = useMemo(() => {
+    const months = new Set(calendarDays.map(monthKey));
+    const result = new Map<string, string[]>();
+    for (const key of months) {
+      const [year, monthNumber] = key.split("-").map(Number);
+      for (const [date, titles] of anniversaryDatesInMonth(anniversaries, year, monthNumber - 1)) result.set(date, titles);
+    }
+    return result;
+  }, [anniversaries, calendarDays]);
 
   const activeTasksByDate = useMemo(() => {
     const map = new Map<string, Task[]>();
     for (const task of tasks) {
       if (
-        !task.due_date ||
         task.deleted_at ||
         ["completed", "cancelled"].includes(task.status)
       ) {
         continue;
       }
-      const list = map.get(task.due_date) ?? [];
-      list.push(task);
-      map.set(task.due_date, list);
+      for (const date of new Set([task.due_date, task.my_day_date].filter((value): value is string => Boolean(value)))) {
+        const list = map.get(date) ?? [];
+        list.push(task);
+        map.set(date, list);
+      }
     }
     return map;
   }, [tasks]);
+
+  const selectedTasks = activeTasksByDate.get(selectedDay) ?? [];
+  const selectedAnniversaries = visibleAnniversaryDates.get(selectedDay) ?? [];
+  const visibleAnniversaryCount = [...visibleAnniversaryDates.keys()].filter((key) =>
+    calendarView === "week" ? calendarDays.some((date) => dateKey(date) === key) : key.startsWith(monthKey(month)),
+  ).length;
 
   const saveTask = async () => {
     const title = taskText.trim();
@@ -261,10 +289,25 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
     getCurrentWebviewWindow().hide(),
     "隐藏组件失败",
   );
+  const toggleEdge = () => void runWidgetAction(
+    toggleWidgetEdge(getCurrentWebviewWindow(), `minimal.widget.position.${kind}`).then(setEdgeSide),
+    "收起组件失败",
+  );
+  const shiftCalendar = (step: number) => {
+    if (calendarView === "week") {
+      const current = new Date(`${selectedDay}T12:00:00`);
+      current.setDate(current.getDate() + step * 7);
+      setSelectedDay(dateKey(current));
+    } else {
+      const next = new Date(month.getFullYear(), month.getMonth() + step, 1);
+      setMonth(next);
+      setSelectedDay(dateKey(next));
+    }
+  };
 
   return (
     <main
-      className={`desktop-widget desktop-widget-${kind} ${widgetOpacity === 0 ? "is-fully-transparent" : ""} ${widgetOpacity > 0 && isLightColor(widgetColor) ? "is-light" : ""}`}
+      className={`desktop-widget desktop-widget-${kind} ${edgeSide ? "is-edge-collapsed" : ""} ${widgetOpacity === 0 ? "is-fully-transparent" : ""} ${widgetOpacity > 0 && isLightColor(widgetColor) ? "is-light" : ""}`}
       data-privacy={privacyMode ? "on" : "off"}
       style={
         {
@@ -280,6 +323,7 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
           <strong data-tauri-drag-region>{TITLES[kind]}</strong>
         </div>
         <div className="desktop-widget-actions">
+          <button type="button" title="收起到屏幕侧边" aria-label="收起到屏幕侧边" onClick={toggleEdge}>⇥</button>
           <button
             type="button"
             title="调整浮窗颜色"
@@ -301,6 +345,7 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
           </button>
         </div>
       </header>
+      {edgeSide ? <button type="button" className={`widget-edge-tab is-${edgeSide}`} aria-label="展开桌面组件" title="展开桌面组件" onClick={toggleEdge}>▸</button> : null}
 
       {paletteOpen ? (
         <aside className="widget-palette" aria-label="浮窗配色">
@@ -351,27 +396,31 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
 
       {kind === "calendar" ? (
         <section className="widget-calendar">
+          <div className="widget-calendar-view-switch" role="group" aria-label="日历视图">
+            {(["month", "week"] as const).map((view) => (
+              <button key={view} type="button" className={calendarView === view ? "is-active" : ""} onClick={() => {
+                if (view === "month") {
+                  const selected = new Date(`${selectedDay}T12:00:00`);
+                  setMonth(new Date(selected.getFullYear(), selected.getMonth(), 1));
+                }
+                setCalendarView(view);
+                localStorage.setItem("minimal.widget.calendar-view", view);
+              }}>{view === "month" ? "月" : "周"}</button>
+            ))}
+          </div>
           <div className="widget-calendar-toolbar">
             <button
               type="button"
-              onClick={() =>
-                setMonth(
-                  new Date(month.getFullYear(), month.getMonth() - 1, 1),
-                )
-              }
+              onClick={() => shiftCalendar(-1)}
             >
               ‹
             </button>
             <strong>
-              {month.getFullYear()}年 {month.getMonth() + 1}月
+              {calendarView === "week" ? `${calendarDays[0] && dateKey(calendarDays[0])} ～ ${calendarDays[6] && dateKey(calendarDays[6])}` : `${month.getFullYear()}年 ${month.getMonth() + 1}月`}
             </strong>
             <button
               type="button"
-              onClick={() =>
-                setMonth(
-                  new Date(month.getFullYear(), month.getMonth() + 1, 1),
-                )
-              }
+              onClick={() => shiftCalendar(1)}
             >
               ›
             </button>
@@ -381,11 +430,11 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
               <span key={day}>{day}</span>
             ))}
           </div>
-          <div className="widget-calendar-grid">
+          <div className={`widget-calendar-grid ${calendarView === "week" ? "is-week" : ""}`}>
             {calendarDays.map((date) => {
               const key = dateKey(date);
               const dayTasks = activeTasksByDate.get(key) ?? [];
-              const anniTitles = anniversaryMonthDates.get(key) ?? [];
+              const anniTitles = visibleAnniversaryDates.get(key) ?? [];
               const tipParts = privacyMode
                 ? dayTasks.length || anniTitles.length
                   ? ["隐私模式已开启"]
@@ -403,14 +452,16 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
                     "widget-calendar-day",
                     date.getMonth() !== month.getMonth() ? "is-outside" : "",
                     key === today ? "is-today" : "",
+                    key === selectedDay ? "is-selected" : "",
                     anniTitles.length ? "has-anni" : "",
                   ].join(" ")}
                   title={tipParts.length ? tipParts.join("\n") : "打开日历"}
-                  onClick={() => openMain("calendar")}
+                  onClick={() => setSelectedDay(key)}
+                  onDoubleClick={() => openMain("calendar")}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      openMain("calendar");
+                      setSelectedDay(key);
                     }
                   }}
                 >
@@ -430,37 +481,20 @@ export function DesktopWidgetApp({ kind }: { kind: WidgetKind }) {
               );
             })}
           </div>
-          {widgetAnniversaries.length ? (
-            <ul className="widget-anni-list">
-              {widgetAnniversaries.map(({ item, daysLeft }) => (
-                <li
-                  key={item.id}
-                  className={`is-clickable ${daysLeft === 0 ? "is-today" : ""}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openMain("anniversaries")}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      openMain("anniversaries");
-                    }
-                  }}
-                >
-                  <span>{item.title}</span>
-                  <strong>{daysLeft === null ? "已记录" : daysLeft === 0 ? "今天" : `${daysLeft}天`}</strong>
-                  <em>{formatAnniversaryAnchor(item)}</em>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <div className="widget-calendar-events" aria-label={`${selectedDay}的事项`}>
+            <strong>{selectedDay} · {selectedTasks.length + selectedAnniversaries.length} 项</strong>
+            {selectedTasks.map((task) => <button key={task.id} type="button" onClick={() => openMain("calendar")}>{privacyMode ? "任务标题已隐藏" : task.title}</button>)}
+            {selectedAnniversaries.map((title, index) => <button key={`${title}-${index}`} type="button" onClick={() => openMain("anniversaries")}>{privacyMode ? "纪念日已隐藏" : `纪念日 · ${title}`}</button>)}
+            {!selectedTasks.length && !selectedAnniversaries.length ? <span>这天暂无事项</span> : null}
+          </div>
           <footer className="widget-calendar-summary">
-            本月还有{" "}
+            {calendarView === "week" ? "本周" : "本月"}还有{" "}
             {[...activeTasksByDate.entries()]
-              .filter(([key]) => key.startsWith(monthKey(month)))
+              .filter(([key]) => calendarView === "week" ? calendarDays.some((date) => dateKey(date) === key) : key.startsWith(monthKey(month)))
               .reduce((sum, [, list]) => sum + list.length, 0)}{" "}
             项任务
-            {anniversaryMonthDates.size
-              ? ` · ${anniversaryMonthDates.size} 个纪念日`
+            {visibleAnniversaryCount
+              ? ` · ${visibleAnniversaryCount} 个纪念日`
               : ""}
           </footer>
         </section>

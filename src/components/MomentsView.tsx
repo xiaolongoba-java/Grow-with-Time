@@ -5,17 +5,22 @@ import { useAppStore } from "@/store/app";
 import {
   createFutureLetter,
   createInspiration,
+  ensureInspirationCollection,
   fetchDailyReflections,
   fetchFutureLetters,
+  fetchInspirationCollections,
   fetchInspirations,
+  fetchLastInspirationCollectionId,
   openFutureLetter,
   saveDailyReflection,
+  setInspirationCollection,
   updateInspirationStatus,
 } from "@/lib/db";
 import { todayDateString, nowTimeString, parseTimeToMinutes } from "@/lib/dates";
-import { buildDailyMomentSummary, daysUntilMoment, parseMomentTags } from "@/lib/moments";
+import { buildDailyMomentSummary, daysUntilMoment, parseMomentTags, stripInspirationMarkup } from "@/lib/moments";
+import { InspirationCollectionFilter, InspirationCollectionPicker } from "@/components/InspirationCollectionBar";
+import type { DailyReflection, FutureLetter, Inspiration, InspirationCollection } from "@/types";
 import { findFirstAvailableTimeSlot } from "@/lib/planning";
-import type { DailyReflection, FutureLetter, Inspiration } from "@/types";
 
 type MomentMode = "today" | "ideas" | "letters";
 type IdeaFilter = "inbox" | "processed" | "all";
@@ -31,8 +36,13 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
   const addTask = useAppStore((state) => state.addTask);
   const setToast = useAppStore((state) => state.setToast);
   const setNavigationGuard = useAppStore((state) => state.setNavigationGuard);
+  const searchTarget = useAppStore((state) => state.searchTarget);
+  const clearSearchTarget = useAppStore((state) => state.clearSearchTarget);
   const [reflections, setReflections] = useState<DailyReflection[]>([]);
   const [ideas, setIdeas] = useState<Inspiration[]>([]);
+  const [collections, setCollections] = useState<InspirationCollection[]>([]);
+  const [collectionFilter, setCollectionFilter] = useState<"all" | "loose" | string>("all");
+  const [ideaCollectionId, setIdeaCollectionId] = useState<string | null>(null);
   const [letters, setLetters] = useState<FutureLetter[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -48,6 +58,7 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
   const [mood, setMood] = useState<(typeof MOODS)[number]>("平静");
   const [tomorrow, setTomorrow] = useState("");
   const [idea, setIdea] = useState("");
+  const [ideaSource, setIdeaSource] = useState("");
   const [letterTitle, setLetterTitle] = useState("");
   const [letterContent, setLetterContent] = useState("");
   const [deliverAt, setDeliverAt] = useState("");
@@ -56,7 +67,16 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
     if (!silent) setLoading(true);
     try {
       if (mode === "today") setReflections(await fetchDailyReflections());
-      if (mode === "ideas") setIdeas(await fetchInspirations(true));
+      if (mode === "ideas") {
+        const [nextIdeas, nextCollections, lastBox] = await Promise.all([
+          fetchInspirations(true),
+          fetchInspirationCollections(),
+          fetchLastInspirationCollectionId(),
+        ]);
+        setIdeas(nextIdeas);
+        setCollections(nextCollections);
+        setIdeaCollectionId((current) => current ?? lastBox);
+      }
       if (mode === "letters") setLetters(await fetchFutureLetters());
     } finally {
       if (!silent) setLoading(false);
@@ -64,6 +84,13 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
   };
 
   useEffect(() => { void refresh(); }, [mode]);
+  useEffect(() => {
+    if (mode !== "ideas" || searchTarget?.kind !== "inspiration") return;
+    const item = ideas.find((entry) => entry.id === searchTarget.id);
+    if (!item) return;
+    setIdeaFilter("all"); setCollectionFilter("all"); setSelectedIdea(item);
+    clearSearchTarget();
+  }, [mode, searchTarget, ideas, clearSearchTarget]);
   useEffect(() => {
     if (!current) return;
     setHarvest(current.harvest);
@@ -110,8 +137,9 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
     if (!idea.trim() || busy) return;
     setBusy(true);
     try {
-      const created = await createInspiration(idea);
+      const created = await createInspiration(idea, "inbox", ideaCollectionId, ideaSource);
       setIdea("");
+      setIdeaSource("");
       setIdeaComposing(false);
       setIdeaFilter("inbox");
       await refresh(true);
@@ -129,7 +157,7 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
       const now = parseTimeToMinutes(nowTimeString(false)) ?? 9 * 60;
       const slot = findFirstAvailableTimeSlot(tasks, today, 30, Math.max(9 * 60, now));
       const task = await addTask({
-        title: item.content.replace(/#[^\s#]+/g, "").trim() || item.content,
+        title: stripInspirationMarkup(item.content) || item.content,
         due_date: today,
         my_day_date: today,
         due_time: slot?.start ?? null,
@@ -172,10 +200,26 @@ export function MomentsView({ mode }: { mode: MomentMode }) {
           : null}
         onSelect={setSelectedIdea}
         draft={idea}
+        source={ideaSource}
         composing={ideaComposing}
         busy={busy}
         onDraft={setIdea}
+        onSource={setIdeaSource}
         onCompose={setIdeaComposing}
+        collections={collections}
+        collectionFilter={collectionFilter}
+        onCollectionFilter={setCollectionFilter}
+        draftCollectionId={ideaCollectionId}
+        onDraftCollection={setIdeaCollectionId}
+        onCreateCollection={async (name) => {
+          const box = await ensureInspirationCollection(name);
+          setCollections(await fetchInspirationCollections());
+          setIdeaCollectionId(box.id);
+        }}
+        onMoveCollection={async (item, collectionId) => {
+          await setInspirationCollection(item.id, collectionId);
+          await refresh(true);
+        }}
         onSave={() => void saveIdea()}
         onTurnTask={(item) => void turnIntoTask(item).then(() => setSelectedIdea(null))}
         onArchive={(item) => void updateInspirationStatus(item.id, "archived").then(() => {
@@ -243,12 +287,21 @@ function IdeasInboxPage({
   ideas,
   filter,
   onFilter,
+  collections,
+  collectionFilter,
+  onCollectionFilter,
   selected,
   onSelect,
   draft,
+  source,
   composing,
   busy,
+  draftCollectionId,
+  onDraftCollection,
+  onCreateCollection,
+  onMoveCollection,
   onDraft,
+  onSource,
   onCompose,
   onSave,
   onTurnTask,
@@ -257,12 +310,21 @@ function IdeasInboxPage({
   ideas: Inspiration[];
   filter: IdeaFilter;
   onFilter: (value: IdeaFilter) => void;
+  collections: InspirationCollection[];
+  collectionFilter: "all" | "loose" | string;
+  onCollectionFilter: (value: "all" | "loose" | string) => void;
   selected: Inspiration | null;
   onSelect: (item: Inspiration | null) => void;
   draft: string;
+  source: string;
   composing: boolean;
   busy: boolean;
+  draftCollectionId: string | null;
+  onDraftCollection: (id: string | null) => void;
+  onCreateCollection: (name: string) => Promise<void>;
+  onMoveCollection: (item: Inspiration, collectionId: string | null) => void;
   onDraft: (value: string) => void;
+  onSource: (value: string) => void;
   onCompose: (value: boolean) => void;
   onSave: () => void;
   onTurnTask: (item: Inspiration) => void;
@@ -270,9 +332,15 @@ function IdeasInboxPage({
 }) {
   const inboxCount = ideas.filter((item) => item.status === "inbox").length;
   const doneCount = ideas.filter((item) => item.status === "processed").length;
-  const visible = ideas.filter((item) => filter === "all" ? item.status !== "archived" : item.status === filter);
+  const visible = ideas.filter((item) => {
+    if (filter === "all" ? item.status === "archived" : item.status !== filter) return false;
+    if (collectionFilter === "all") return true;
+    if (collectionFilter === "loose") return !item.collection_id;
+    return item.collection_id === collectionFilter;
+  });
   const groups = groupIdeasByDay(visible);
   const tags = selected ? parseMomentTags(selected.tags_json) : [];
+  const boxName = (id: string | null) => collections.find((box) => box.id === id)?.name;
 
   return (
     <main className="main-workspace moments-page ideas-page">
@@ -298,7 +366,7 @@ function IdeasInboxPage({
       >
         <i aria-hidden="true" />
         {composing || draft ? (
-          <textarea
+          <><textarea
             autoFocus
             aria-label="念头内容"
             value={draft}
@@ -313,20 +381,34 @@ function IdeasInboxPage({
                 onDraft("");
               }
             }}
-            placeholder="现在想到了什么？可以用 #标签"
-          />
+            placeholder="现在想到了什么？#标签 或 @匣名"
+          /><input className="idea-source-input" type="url" aria-label="来源链接" placeholder="来源链接（可选）" value={source} onChange={(event) => onSource(event.target.value)} /></>
         ) : (
           <button type="button" className="ideas-capture-idle" onClick={() => onCompose(true)}>
             记下刚刚闪过的一念…
           </button>
         )}
         <div className="ideas-capture-actions">
-          {composing || draft ? <span>Enter 收好 · Shift+Enter 换行</span> : null}
+          {composing || draft ? <span>Enter 收好 · Shift+Enter 换行 · @匣名</span> : null}
           <button type="submit" className="btn-primary" disabled={!draft.trim() || busy}>
             {busy ? "收好中…" : "收好"}
           </button>
         </div>
       </form>
+      {composing || draft ? (
+        <InspirationCollectionPicker
+          collections={collections}
+          value={draftCollectionId}
+          onChange={onDraftCollection}
+          onCreate={onCreateCollection}
+        />
+      ) : null}
+
+      <InspirationCollectionFilter
+        collections={collections}
+        value={collectionFilter}
+        onChange={onCollectionFilter}
+      />
 
       <nav className="ideas-tabs" aria-label="拾念筛选">
         {([
@@ -359,7 +441,11 @@ function IdeasInboxPage({
                         <time dateTime={item.created_at}>{ideaClock(item.created_at)}</time>
                         <p>{item.content}</p>
                         <span>
-                          {itemTags.length ? itemTags.map((tag) => `#${tag}`).join(" ") : ideaStatusLabel(item.status)}
+                          {[
+                            boxName(item.collection_id) ? `@${boxName(item.collection_id)}` : "",
+                            itemTags.length ? itemTags.map((tag) => `#${tag}`).join(" ") : "",
+                            !item.collection_id && !itemTags.length ? ideaStatusLabel(item.status) : "",
+                          ].filter(Boolean).join(" ")}
                         </span>
                       </button>
                     </li>
@@ -386,10 +472,26 @@ function IdeasInboxPage({
                 </div>
                 <button type="button" className="page-close-btn" aria-label="收起纸条" onClick={() => onSelect(null)}>×</button>
               </header>
-              {tags.length ? (
-                <div className="ideas-slip-tags">{tags.map((tag) => <em key={tag}>#{tag}</em>)}</div>
+              {selected.collection_id || tags.length ? (
+                <div className="ideas-slip-tags">
+                  {selected.collection_id ? <em>@{boxName(selected.collection_id) ?? "匣"}</em> : null}
+                  {tags.map((tag) => <em key={tag}>#{tag}</em>)}
+                </div>
               ) : null}
+              <label className="ideas-slip-box">
+                <span>收入匣</span>
+                <select
+                  value={selected.collection_id ?? ""}
+                  onChange={(event) => onMoveCollection(selected, event.target.value || null)}
+                >
+                  <option value="">不入匣</option>
+                  {collections.map((box) => (
+                    <option key={box.id} value={box.id}>{box.name}</option>
+                  ))}
+                </select>
+              </label>
               <p>{selected.content}</p>
+              {selected.source_url ? <a className="idea-source-link" href={selected.source_url} target="_blank" rel="noreferrer">查看原始来源 ↗</a> : null}
               <footer>
                 {selected.status === "inbox" ? (
                   <button type="button" className="btn-primary" disabled={busy} onClick={() => onTurnTask(selected)}>

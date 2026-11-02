@@ -2,16 +2,17 @@ import type {
   Attachment,
   Habit,
   HabitCheck,
+  HabitException,
   SmartList,
   Tag,
 } from "@/types";
 import { createId, nowIso } from "@/lib/dates";
-import { getDb } from "./client";
+import { getDb, withAtomicTransaction, type DatabaseClient } from "./client";
 import { addGoalEntry, removeGoalEntryBySource } from "./growth";
 
 /* Tags */
-export async function fetchTags(): Promise<Tag[]> {
-  const db = await getDb();
+export async function fetchTags(client?: DatabaseClient): Promise<Tag[]> {
+  const db = client ?? await getDb();
   return db.select<Tag[]>("SELECT * FROM tags ORDER BY name ASC");
 }
 
@@ -63,8 +64,8 @@ export async function fetchTaskTagMap(): Promise<Record<string, string[]>> {
   return map;
 }
 
-export async function linkTag(taskId: string, tagId: string): Promise<void> {
-  const db = await getDb();
+export async function linkTag(taskId: string, tagId: string, client?: DatabaseClient): Promise<void> {
+  const db = client ?? await getDb();
   await db.execute(
     "INSERT OR IGNORE INTO task_tags (task_id, tag_id) VALUES ($1,$2)",
     [taskId, tagId],
@@ -96,8 +97,8 @@ export async function fetchAttachments(taskId: string): Promise<Attachment[]> {
   );
 }
 
-export async function fetchAllAttachments(): Promise<Attachment[]> {
-  const db = await getDb();
+export async function fetchAllAttachments(client?: DatabaseClient): Promise<Attachment[]> {
+  const db = client ?? await getDb();
   return db.select<Attachment[]>("SELECT * FROM attachments");
 }
 
@@ -127,8 +128,8 @@ export async function removeAttachment(id: string): Promise<void> {
 }
 
 /* Smart lists */
-export async function fetchSmartLists(): Promise<SmartList[]> {
-  const db = await getDb();
+export async function fetchSmartLists(client?: DatabaseClient): Promise<SmartList[]> {
+  const db = client ?? await getDb();
   return db.select<SmartList[]>("SELECT * FROM smart_lists ORDER BY created_at DESC");
 }
 
@@ -156,13 +157,14 @@ export async function deleteSmartList(id: string): Promise<void> {
 }
 
 /* Habits */
-export async function fetchHabits(): Promise<Habit[]> {
-  const db = await getDb();
+export async function fetchHabits(client?: DatabaseClient): Promise<Habit[]> {
+  const db = client ?? await getDb();
   const rows = await db.select<Habit[]>("SELECT * FROM habits ORDER BY created_at DESC");
   return rows.map((habit) => ({
     ...habit,
     goal_id: habit.goal_id ?? null,
     goal_contribution: habit.goal_contribution ?? 1,
+    reminder_time: habit.reminder_time ?? null,
   }));
 }
 
@@ -178,6 +180,7 @@ export async function createHabit(
     created_at: nowIso(),
     goal_id: null,
     goal_contribution: 1,
+    reminder_time: null,
   };
   await db.execute(
     "INSERT INTO habits (id, title, target_per_week, created_at) VALUES ($1,$2,$3,$4)",
@@ -186,22 +189,52 @@ export async function createHabit(
   return habit;
 }
 
-export async function deleteHabit(id: string): Promise<void> {
+export async function updateHabitTarget(id: string, target: number): Promise<void> {
   const db = await getDb();
-  const habits = await db.select<Habit[]>("SELECT * FROM habits WHERE id=$1", [id]);
-  const checks = await db.select<HabitCheck[]>("SELECT * FROM habit_checks WHERE habit_id=$1", [id]);
-  const goalId = habits[0]?.goal_id ?? null;
-  if (goalId) {
-    for (const check of checks) {
-      await removeGoalEntryBySource(goalId, "habit", `${id}:${check.check_date}`);
-    }
-  }
-  await db.execute("DELETE FROM habit_checks WHERE habit_id=$1", [id]);
-  await db.execute("DELETE FROM habits WHERE id=$1", [id]);
+  await db.execute("UPDATE habits SET target_per_week=$1 WHERE id=$2", [
+    Math.max(1, Math.min(7, Math.round(target))), id,
+  ]);
 }
 
-export async function fetchHabitChecks(): Promise<HabitCheck[]> {
+export async function updateHabitReminder(id: string, time: string | null): Promise<void> {
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("提醒时间无效");
   const db = await getDb();
+  await db.execute("UPDATE habits SET reminder_time=$1 WHERE id=$2", [time, id]);
+}
+
+export async function fetchHabitExceptions(client?: DatabaseClient): Promise<HabitException[]> {
+  const db = client ?? await getDb();
+  return db.select<HabitException[]>("SELECT * FROM habit_exceptions ORDER BY exception_date DESC");
+}
+
+export async function toggleHabitException(habitId: string, date: string): Promise<void> {
+  await withAtomicTransaction(async (db) => {
+    const checked = await db.select<HabitCheck[]>("SELECT * FROM habit_checks WHERE habit_id=$1 AND check_date=$2", [habitId, date]);
+    if (checked.length) throw new Error("已打卡的日期不能标为请假，请先取消打卡");
+    const existing = await db.select<HabitException[]>("SELECT * FROM habit_exceptions WHERE habit_id=$1 AND exception_date=$2", [habitId, date]);
+    if (existing.length) await db.execute("DELETE FROM habit_exceptions WHERE habit_id=$1 AND exception_date=$2", [habitId, date]);
+    else await db.execute("INSERT INTO habit_exceptions(id,habit_id,exception_date,kind,created_at) VALUES($1,$2,$3,'excused',$4)", [createId(), habitId, date, nowIso()]);
+  });
+}
+
+export async function deleteHabit(id: string): Promise<void> {
+  await withAtomicTransaction(async (db) => {
+    const habits = await db.select<Habit[]>("SELECT * FROM habits WHERE id=$1", [id]);
+    const checks = await db.select<HabitCheck[]>("SELECT * FROM habit_checks WHERE habit_id=$1", [id]);
+    const goalId = habits[0]?.goal_id ?? null;
+    if (goalId) {
+      for (const check of checks) {
+        await removeGoalEntryBySource(goalId, "habit", `${id}:${check.check_date}`, db);
+      }
+    }
+    await db.execute("DELETE FROM habit_checks WHERE habit_id=$1", [id]);
+    await db.execute("DELETE FROM habit_exceptions WHERE habit_id=$1", [id]);
+    await db.execute("DELETE FROM habits WHERE id=$1", [id]);
+  });
+}
+
+export async function fetchHabitChecks(client?: DatabaseClient): Promise<HabitCheck[]> {
+  const db = client ?? await getDb();
   return db.select<HabitCheck[]>("SELECT * FROM habit_checks");
 }
 
@@ -209,39 +242,39 @@ export async function toggleHabitCheck(
   habitId: string,
   date: string,
 ): Promise<void> {
-  const db = await getDb();
-  const existing = await db.select<HabitCheck[]>(
-    "SELECT * FROM habit_checks WHERE habit_id=$1 AND check_date=$2",
-    [habitId, date],
-  );
-  if (existing.length) {
-    await db.execute(
-      "DELETE FROM habit_checks WHERE habit_id=$1 AND check_date=$2",
+  await withAtomicTransaction(async (db) => {
+    const existing = await db.select<HabitCheck[]>(
+      "SELECT * FROM habit_checks WHERE habit_id=$1 AND check_date=$2",
       [habitId, date],
     );
-    const habits = await fetchHabits();
-    const habit = habits.find((item) => item.id === habitId);
-    if (habit?.goal_id) {
-      await removeGoalEntryBySource(habit.goal_id, "habit", `${habitId}:${date}`);
+    const habits = await db.select<Habit[]>("SELECT * FROM habits WHERE id=$1", [habitId]);
+    const habit = habits[0];
+    if (existing.length) {
+      await db.execute(
+        "DELETE FROM habit_checks WHERE habit_id=$1 AND check_date=$2",
+        [habitId, date],
+      );
+      if (habit?.goal_id) {
+        await removeGoalEntryBySource(habit.goal_id, "habit", `${habitId}:${date}`, db);
+      }
+    } else {
+      await db.execute("DELETE FROM habit_exceptions WHERE habit_id=$1 AND exception_date=$2", [habitId, date]);
+      await db.execute(
+        "INSERT INTO habit_checks (id, habit_id, check_date) VALUES ($1,$2,$3)",
+        [createId(), habitId, date],
+      );
+      if (habit?.goal_id) {
+        await addGoalEntry({
+          goal_id: habit.goal_id,
+          entry_date: date,
+          value: habit.goal_contribution || 1,
+          source_type: "habit",
+          source_id: `${habitId}:${date}`,
+          note: habit.title,
+        }, db);
+      }
     }
-  } else {
-    await db.execute(
-      "INSERT INTO habit_checks (id, habit_id, check_date) VALUES ($1,$2,$3)",
-      [createId(), habitId, date],
-    );
-    const habits = await fetchHabits();
-    const habit = habits.find((item) => item.id === habitId);
-    if (habit?.goal_id) {
-      await addGoalEntry({
-        goal_id: habit.goal_id,
-        entry_date: date,
-        value: habit.goal_contribution || 1,
-        source_type: "habit",
-        source_id: `${habitId}:${date}`,
-        note: habit.title,
-      });
-    }
-  }
+  });
 }
 
 export async function updateHabitGoal(
@@ -249,32 +282,32 @@ export async function updateHabitGoal(
   goalId: string | null,
   contribution = 1,
 ): Promise<void> {
-  const db = await getDb();
-  const currentRows = await db.select<Habit[]>("SELECT * FROM habits WHERE id=$1", [habitId]);
-  const currentGoalId = currentRows[0]?.goal_id ?? null;
-  const checks = await db.select<HabitCheck[]>(
-    "SELECT * FROM habit_checks WHERE habit_id=$1",
-    [habitId],
-  );
-  if (currentGoalId) {
-    for (const check of checks) {
-      await removeGoalEntryBySource(currentGoalId, "habit", `${habitId}:${check.check_date}`);
+  await withAtomicTransaction(async (db) => {
+    const currentRows = await db.select<Habit[]>("SELECT * FROM habits WHERE id=$1", [habitId]);
+    const currentGoalId = currentRows[0]?.goal_id ?? null;
+    const checks = await db.select<HabitCheck[]>(
+      "SELECT * FROM habit_checks WHERE habit_id=$1", [habitId],
+    );
+    if (currentGoalId) {
+      for (const check of checks) {
+        await removeGoalEntryBySource(currentGoalId, "habit", `${habitId}:${check.check_date}`, db);
+      }
     }
-  }
-  await db.execute(
-    "UPDATE habits SET goal_id=$1, goal_contribution=$2 WHERE id=$3",
-    [goalId, contribution, habitId],
-  );
-  if (goalId) {
-    for (const check of checks) {
-      await addGoalEntry({
-        goal_id: goalId,
-        entry_date: check.check_date,
-        value: contribution,
-        source_type: "habit",
-        source_id: `${habitId}:${check.check_date}`,
-        note: currentRows[0]?.title ?? "习惯打卡",
-      });
+    await db.execute(
+      "UPDATE habits SET goal_id=$1, goal_contribution=$2 WHERE id=$3",
+      [goalId, contribution, habitId],
+    );
+    if (goalId) {
+      for (const check of checks) {
+        await addGoalEntry({
+          goal_id: goalId,
+          entry_date: check.check_date,
+          value: contribution,
+          source_type: "habit",
+          source_id: `${habitId}:${check.check_date}`,
+          note: currentRows[0]?.title ?? "习惯打卡",
+        }, db);
+      }
     }
-  }
+  });
 }

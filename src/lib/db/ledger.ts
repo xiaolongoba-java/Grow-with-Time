@@ -1,4 +1,4 @@
-import { getDb, withTransaction } from "./client";
+import { getDb, withAtomicTransaction, type DatabaseClient } from "./client";
 import { getSetting, setSetting } from "./settings";
 
 export type LedgerKind = "expense" | "income";
@@ -46,7 +46,18 @@ export interface LedgerTransaction {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  is_deleted: number;
   tags: LedgerTag[];
+}
+
+export interface LedgerSearchFilters {
+  query?: string;
+  from?: string;
+  to?: string;
+  kind?: LedgerKind | "all";
+  categoryId?: number | null;
+  accountId?: number | null;
+  deleted?: boolean;
 }
 
 export interface LedgerDraft {
@@ -130,14 +141,19 @@ export async function fetchLedgerAccounts(includeDisabled = false) {
   );
 }
 
-async function attachLedgerTags(rows: Omit<LedgerTransaction, "tags">[]): Promise<LedgerTransaction[]> {
+async function attachLedgerTags(rows: Omit<LedgerTransaction, "tags">[], client?: DatabaseClient): Promise<LedgerTransaction[]> {
   if (!rows.length) return [];
-  const db = await getDb();
-  const links = await db.select<{ transaction_id: number; id: number; name: string; color: string }[]>(
-    `SELECT l.transaction_id, t.id, t.name, t.color
-     FROM ledger_transaction_tags l
-     JOIN ledger_tags t ON t.id = l.tag_id`,
-  );
+  const db = client ?? await getDb();
+  const links: { transaction_id: number; id: number; name: string; color: string }[] = [];
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const ids = rows.slice(offset, offset + 500).map((row) => row.id);
+    const placeholders = ids.map((_, index) => `$${index + 1}`).join(",");
+    links.push(...await db.select<typeof links>(
+      `SELECT l.transaction_id, t.id, t.name, t.color
+       FROM ledger_transaction_tags l JOIN ledger_tags t ON t.id = l.tag_id
+       WHERE l.transaction_id IN (${placeholders})`, ids,
+    ));
+  }
   const map = new Map<number, LedgerTag[]>();
   for (const link of links) {
     const list = map.get(link.transaction_id) ?? [];
@@ -168,9 +184,9 @@ export async function createLedgerTag(name: string, color = "#5B8FF9"): Promise<
   return rows[0];
 }
 
-export async function setLedgerTransactionTags(transactionId: number, tagIds: number[]) {
+export async function setLedgerTransactionTags(transactionId: number, tagIds: number[], client?: DatabaseClient) {
   const unique = [...new Set(tagIds.filter((id) => Number.isSafeInteger(id)))];
-  const db = await getDb();
+  const db = client ?? await getDb();
   await db.execute("DELETE FROM ledger_transaction_tags WHERE transaction_id=$1", [transactionId]);
   for (const tagId of unique) {
     await db.execute(
@@ -194,6 +210,50 @@ export async function fetchLedgerTransactions(month: string) {
     [start, end],
   );
   return attachLedgerTags(rows);
+}
+
+export async function searchLedgerTransactions(filters: LedgerSearchFilters = {}, limit = 200) {
+  if (filters.from && !isValidLedgerDate(filters.from)) throw new Error("开始日期无效");
+  if (filters.to && !isValidLedgerDate(filters.to)) throw new Error("结束日期无效");
+  if (filters.from && filters.to && filters.from > filters.to) throw new Error("开始日期不能晚于结束日期");
+  const conditions = ["t.is_deleted=$1"];
+  const params: unknown[] = [filters.deleted ? 1 : 0];
+  const add = (condition: string, value: unknown) => {
+    params.push(value);
+    conditions.push(condition.replace("?", `$${params.length}`));
+  };
+  if (filters.from) add("t.date >= ?", filters.from);
+  if (filters.to) add("t.date <= ?", filters.to);
+  if (filters.kind && filters.kind !== "all") add("t.type = ?", filters.kind);
+  if (filters.categoryId != null) add("t.category_id = ?", filters.categoryId);
+  if (filters.accountId != null) add("t.account_id = ?", filters.accountId);
+  const query = filters.query?.trim().slice(0, 80);
+  if (query) {
+    params.push(query);
+    const slot = `$${params.length}`;
+    conditions.push(`(instr(lower(t.note), lower(${slot})) > 0 OR instr(lower(c.name), lower(${slot})) > 0
+      OR instr(lower(a.name), lower(${slot})) > 0 OR EXISTS (
+        SELECT 1 FROM ledger_transaction_tags lt JOIN ledger_tags tag ON tag.id=lt.tag_id
+        WHERE lt.transaction_id=t.id AND instr(lower(tag.name), lower(${slot})) > 0))`);
+  }
+  params.push(Math.max(1, Math.min(5001, Math.floor(limit))));
+  return withAtomicTransaction(async (db) => {
+    const rows = await db.select<Omit<LedgerTransaction, "tags">[]>(
+    `SELECT t.*, c.name category_name, c.icon category_icon, c.color category_color,
+      a.name account_name, a.color account_color
+     FROM ledger_transactions t
+     JOIN ledger_categories c ON c.id=t.category_id
+     JOIN ledger_accounts a ON a.id=t.account_id
+     WHERE ${conditions.join(" AND ")}
+     ORDER BY t.date DESC, t.created_at DESC LIMIT $${params.length}`,
+    params,
+    );
+    return attachLedgerTags(rows, db);
+  }, "read");
+}
+
+export function fetchLedgerTrash(limit = 200) {
+  return searchLedgerTransactions({ deleted: true }, limit);
 }
 
 export async function fetchLedgerTrend(endMonth: string) {
@@ -230,8 +290,7 @@ export async function createLedgerTransaction(draft: LedgerDraft) {
   const nowDate = new Date();
   const localToday = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
   if (!isValidLedgerDate(draft.occurredOn) || draft.occurredOn > localToday) throw new Error("记账日期无效或晚于今天");
-  return withTransaction(async () => {
-    const db = await getDb();
+  return withAtomicTransaction(async (db) => {
     const category = await db.select<{ kind: LedgerKind; is_enabled: number }[]>("SELECT kind,is_enabled FROM ledger_categories WHERE id=$1 LIMIT 1", [draft.categoryId]);
     if (!category[0] || category[0].kind !== draft.kind || !category[0].is_enabled) throw new Error("分类与收支类型不一致或已停用");
     const account = await db.select<{ is_enabled: number }[]>("SELECT is_enabled FROM ledger_accounts WHERE id=$1 LIMIT 1", [draft.accountId]);
@@ -244,7 +303,7 @@ export async function createLedgerTransaction(draft: LedgerDraft) {
       [draft.kind, draft.amountCents, draft.categoryId, draft.accountId, draft.occurredOn, draft.note?.trim() ?? "", now],
     );
     const id = Number(result.lastInsertId);
-    if (id && draft.tagIds?.length) await setLedgerTransactionTags(id, draft.tagIds);
+    if (id && draft.tagIds?.length) await setLedgerTransactionTags(id, draft.tagIds, db);
     return result.lastInsertId;
   });
 }
@@ -254,8 +313,7 @@ export async function updateLedgerTransaction(id: number, version: number, draft
   const nowDate = new Date();
   const localToday = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
   if (!isValidLedgerDate(draft.occurredOn) || draft.occurredOn > localToday) throw new Error("记账日期无效或晚于今天");
-  return withTransaction(async () => {
-    const db = await getDb();
+  return withAtomicTransaction(async (db) => {
     const current = await db.select<{ category_id: number; account_id: number }[]>(
       "SELECT category_id,account_id FROM ledger_transactions WHERE id=$1 AND version=$2 AND is_deleted=0 LIMIT 1",
       [id, version],
@@ -272,7 +330,7 @@ export async function updateLedgerTransaction(id: number, version: number, draft
       [draft.kind, draft.amountCents, draft.categoryId, draft.accountId, draft.occurredOn, draft.note?.trim() ?? "", new Date().toISOString(), id, version],
     );
     if (!result.rowsAffected) throw new Error("这笔记录已在别处修改，请刷新后重试");
-    if (draft.tagIds) await setLedgerTransactionTags(id, draft.tagIds);
+    if (draft.tagIds) await setLedgerTransactionTags(id, draft.tagIds, db);
   });
 }
 
@@ -352,10 +410,9 @@ export async function toggleLedgerAccount(id: number, enabled: boolean) {
 }
 
 export async function purgeOldLedgerTrash(days = 30) {
-  return withTransaction(async () => {
-    const db = await getDb();
+  return withAtomicTransaction(async (db) => {
     const result = await db.execute(
-      "DELETE FROM ledger_transactions WHERE is_deleted=1 AND deleted_at < datetime('now', $1)",
+      "DELETE FROM ledger_transactions WHERE is_deleted=1 AND datetime(deleted_at) < datetime('now', $1)",
       [`-${days} days`],
     );
     return result.rowsAffected ?? 0;

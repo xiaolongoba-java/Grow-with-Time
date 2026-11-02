@@ -1,18 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import {
-  DndContext,
-  type DragEndEvent,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useAppStore } from "@/store/app";
 import {
-  boardColumns,
   filterTasksByStatus,
   filterTasksByView,
   getEmptyMessage,
@@ -20,6 +8,12 @@ import {
   isActiveTask,
   isInboxTask,
 } from "@/lib/tasks";
+import {
+  BOARD_GROUP_OPTIONS,
+  boardAllowsDrag,
+  boardColumnsFor,
+  boardDropPatch,
+} from "@/lib/board";
 import { formatDueDate, formatTimeRange, priorityLabel, todayDateString, addDays, formatLongDate, weekDates, parseDate, startOfWeek, parseTimeToMinutes } from "@/lib/dates";
 import type { Task, TaskStatusFilter } from "@/types";
 import { ExpandableTaskItem } from "@/components/ExpandableTaskItem";
@@ -29,9 +23,15 @@ import { TaskExportMenu } from "@/components/TaskExportMenu";
 import {
   buildTaskDeferredUpdate,
   findTimeConflictIds,
+  summarizeDayCapacity,
   suggestDaySchedule,
+  taskTimeBlock,
 } from "@/lib/planning";
-import { saveDayCloseReflection, saveDaySnapshot } from "@/lib/db";
+import { getSetting, saveDayCloseReflection, saveDaySnapshot, setSetting } from "@/lib/db";
+import { calendarEventOnDay, calendarEventSlot, parseIcsEvents, type CalendarEvent } from "@/lib/calendarEvents";
+import { buildTaskCalendarIcs, fetchCalendarSubscription } from "@/lib/calendarSubscription";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 
 const SettingsView = lazy(() =>
   import("@/components/SettingsView").then((module) => ({
@@ -76,6 +76,9 @@ const GrowthView = lazy(() =>
 const MomentsView = lazy(() =>
   import("@/components/MomentsView").then((module) => ({ default: module.MomentsView })),
 );
+const MomentsTimelineView = lazy(() =>
+  import("@/components/MomentsTimelineView").then((module) => ({ default: module.MomentsTimelineView })),
+);
 const AnniversariesView = lazy(() =>
   import("@/components/AnniversariesView").then((module) => ({
     default: module.AnniversariesView,
@@ -91,52 +94,104 @@ const LedgerView = lazy(() =>
 );
 
 function BoardView({ tasks }: { tasks: Task[] }) {
-  const cols = boardColumns(tasks);
+  const projects = useAppStore((s) => s.projects);
+  const tags = useAppStore((s) => s.tags);
+  const tagMap = useAppStore((s) => s.tagMap);
+  const groupBy = useAppStore((s) => s.settings.boardGroupBy);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const saveTask = useAppStore((s) => s.saveTask);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const today = todayDateString();
+  const columns = useMemo(
+    () => boardColumnsFor(tasks, groupBy, { projects, tags, tagMap }),
+    [tasks, groupBy, projects, tags, tagMap],
+  );
+  const dragEnabled = boardAllowsDrag(groupBy);
 
-  const onDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over) return;
-    const id = String(active.id);
-    const col = String(over.id);
-    if (col === "pending") void saveTask(id, { status: "pending" });
-    if (col === "completed") void saveTask(id, { status: "completed" });
-    if (col === "overdue") {
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      const d = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
-      void saveTask(id, { status: "pending", due_date: d });
-    }
+  const handleDrop = (event: DragEvent<HTMLDivElement>, columnId: string) => {
+    event.preventDefault();
+    setDropTarget(null);
+    if (!dragEnabled) return;
+    const taskId = event.dataTransfer.getData("text/task-id") || event.dataTransfer.getData("text/plain");
+    if (!taskId) return;
+    const patch = boardDropPatch(groupBy, columnId, today);
+    if (patch) void saveTask(taskId, patch);
   };
 
+  const dragHint = groupBy === "status"
+    ? "拖到列上即可改状态"
+    : groupBy === "priority"
+      ? "拖到列上即可改优先级"
+      : groupBy === "project"
+        ? "拖到列上即可改项目"
+        : groupBy === "energy"
+          ? "拖到列上即可改精力"
+          : "标签分组为只读视图，切到其他分组可拖拽";
+
   return (
-    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+    <div className="board-wrap">
+      <div className="board-toolbar">
+        <span className="board-toolbar-label">分组</span>
+        <div className="board-group-picker" role="group" aria-label="看板分组方式">
+          {BOARD_GROUP_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={groupBy === option.id ? "is-active" : ""}
+              aria-pressed={groupBy === option.id}
+              onClick={() => void updateSettings({ boardGroupBy: option.id })}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <span className="board-toolbar-hint">{dragHint}</span>
+      </div>
       <div className="board">
-        {(
-          [
-            ["pending", "进行中", cols.pending],
-            ["overdue", "已过期", cols.overdue],
-            ["completed", "已完成", cols.completed],
-          ] as const
-        ).map(([id, title, list]) => (
-          <div key={id} className="board-col" id={id}>
+        {columns.map((column) => (
+          <div
+            key={column.id}
+            className={`board-col ${column.tasks.length ? "" : "is-empty"} ${dropTarget === column.id ? "is-drop-target" : ""}`}
+            id={column.id}
+            onDragOver={(event) => {
+              if (!dragEnabled) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              if (dropTarget !== column.id) setDropTarget(column.id);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setDropTarget((current) => (current === column.id ? null : current));
+              }
+            }}
+            onDrop={(event) => handleDrop(event, column.id)}
+          >
             <h3>
-              {title} · {list.length}
+              {column.title} · {column.tasks.length}
             </h3>
-            <SortableContext items={list.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-              {list.map((task) => (
+            {column.tasks.map((task) => (
+              <div
+                key={`${column.id}:${task.id}`}
+                className="board-card-drag"
+                draggable={dragEnabled}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("text/task-id", task.id);
+                  event.dataTransfer.setData("text/plain", task.id);
+                  event.dataTransfer.effectAllowed = "move";
+                }}
+                onDragEnd={() => setDropTarget(null)}
+              >
                 <ExpandableTaskItem
-                  key={task.id}
                   task={task}
-                  meta={<span>{formatDueDate(task.due_date)}</span>}
+                  meta={<span>{groupBy === "priority" ? priorityLabel(task.priority) : formatDueDate(task.due_date)}</span>}
                 />
-              ))}
-            </SortableContext>
+              </div>
+            ))}
+            {column.tasks.length === 0 ? <p className="board-col-empty">暂无任务</p> : null}
           </div>
         ))}
       </div>
-    </DndContext>
+    </div>
   );
 }
 
@@ -187,10 +242,10 @@ function DayBoard() {
           return isInboxTask(t, today);
         }
         if (isTodayView) {
-          if (t.my_day_date === cursor || t.due_date === cursor) return true;
+          if (t.my_day_date === cursor || t.plan_date === cursor || t.due_date === cursor) return true;
           return cursor === today && isActiveTask(t) && Boolean(t.due_date) && t.due_date! < today;
         }
-        if (t.due_date === cursor) return true;
+        if (t.due_date === cursor || t.plan_date === cursor) return true;
         // Viewing today: also show unfinished overdue tasks (rollover fallback).
         return (
           cursor === today &&
@@ -208,7 +263,9 @@ function DayBoard() {
             a.sort_order - b.sort_order
           );
         }
-        return (a.due_time ?? "").localeCompare(b.due_time ?? "");
+        const aBlock = taskTimeBlock(a);
+        const bBlock = taskTimeBlock(b);
+        return (aBlock?.date === cursor ? aBlock.start : "99:99").localeCompare(bBlock?.date === cursor ? bBlock.start : "99:99");
       });
   }, [allTasks, cursor, today, isInboxView, isTodayView]);
   const myDayCandidates = allTasks
@@ -218,11 +275,18 @@ function DayBoard() {
         !task.deleted_at &&
         isActiveTask(task) &&
         task.my_day_date !== cursor &&
+        task.plan_date !== cursor &&
         task.due_date !== cursor &&
         !(cursor === today && task.due_date && task.due_date < today),
     )
     .slice(0, 6);
   const pending = dayTasks.filter(isActiveTask).length;
+  const dayCapacity = summarizeDayCapacity(dayTasks);
+  const plannedHours = Math.floor(dayCapacity.plannedMinutes / 60);
+  const plannedRemainder = dayCapacity.plannedMinutes % 60;
+  const plannedTimeLabel = plannedHours
+    ? `${plannedHours} 小时${plannedRemainder ? ` ${plannedRemainder} 分钟` : ""}`
+    : `${plannedRemainder} 分钟`;
   const done = dayTasks.filter((t) => t.status === "completed").length;
   const total = pending + done;
   const completion = total ? Math.round((done / total) * 100) : 0;
@@ -233,23 +297,25 @@ function DayBoard() {
           isActiveTask(task) && Boolean(task.due_date) && task.due_date! < today,
       )
     : [];
-  const plannedOnlyTasks = dayTasks.filter((task) => task.my_day_date === cursor && task.due_date !== cursor && !(cursor === today && task.due_date && task.due_date < today));
+  const plannedOnlyTasks = dayTasks.filter((task) =>
+    (task.my_day_date === cursor || task.plan_date === cursor) &&
+    task.due_date !== cursor && !(cursor === today && task.due_date && task.due_date < today));
   const dueActive = dueOnCursor.filter(isActiveTask).length;
-  const plannedActive = dayTasks.filter((task) => isActiveTask(task) && task.my_day_date === cursor).length;
+  const plannedActive = dayTasks.filter((task) => isActiveTask(task) &&
+    (task.my_day_date === cursor || task.plan_date === cursor)).length;
   const inboxGroups = useMemo(() => {
     if (!isInboxView) return [];
     const overdue = dayTasks.filter((task) => Boolean(task.due_date) && task.due_date! < today);
     const todayTasks = dayTasks.filter(
       (task) =>
         !overdue.includes(task) &&
-        (task.due_date === today || task.my_day_date === today),
+        (task.due_date === today || task.my_day_date === today || task.plan_date === today),
     );
     const upcoming = dayTasks.filter(
       (task) =>
         !overdue.includes(task) &&
         !todayTasks.includes(task) &&
-        Boolean(task.due_date) &&
-        task.due_date! > today,
+        Boolean((task.plan_date ?? task.due_date) && (task.plan_date ?? task.due_date)! > today),
     );
     const unscheduled = dayTasks.filter(
       (task) =>
@@ -268,14 +334,14 @@ function DayBoard() {
   const inboxTodayCount = inboxGroups.find((group) => group.id === "today")?.tasks.length ?? 0;
   const inboxUpcomingCount = inboxGroups.find((group) => group.id === "upcoming")?.tasks.length ?? 0;
   const inboxUnscheduledCount = inboxGroups.find((group) => group.id === "unscheduled")?.tasks.length ?? 0;
-  const conflictIds = findTimeConflictIds(dayTasks);
+  const conflictIds = findTimeConflictIds(dayTasks, cursor);
   const nextTask = useMemo(() => {
     const active = dayTasks.filter(isActiveTask);
     const now = new Date();
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
     const priorityRank = (priority: number) => priority;
     const timingRank = (task: Task) => {
-      const minutes = parseTimeToMinutes(task.due_time);
+      const minutes = parseTimeToMinutes(taskTimeBlock(task)?.start ?? null);
       if (minutes === null) return [2, Number.MAX_SAFE_INTEGER] as const;
       if (cursor !== today) return [0, minutes] as const;
       if (minutes <= nowMinutes) return [0, nowMinutes - minutes] as const;
@@ -325,6 +391,9 @@ function DayBoard() {
       dayTasks.map((task) =>
         task.schedule_locked ? { ...task, flexible: 0 } : task,
       ),
+      9 * 60,
+      18 * 60,
+      cursor,
     );
     setSchedulePreview(suggestions);
     setAcceptedScheduleIds(suggestions.map((item) => item.taskId));
@@ -347,9 +416,10 @@ function DayBoard() {
       for (const item of schedulePreview) {
         if (!acceptedScheduleIds.includes(item.taskId)) continue;
         await saveTask(item.taskId, {
-          due_date: cursor,
-          due_time: item.start,
-          end_time: item.end,
+          plan_date: cursor,
+          plan_start: item.start,
+          plan_end: item.end,
+          my_day_date: cursor,
           flexible: 0,
           schedule_locked: 1,
         });
@@ -458,9 +528,10 @@ function DayBoard() {
       meta={
         <>
           {isInboxView ? <span>{formatDueDate(task.due_date)}</span> : null}
-          {task.due_time || !isInboxView ? <span>{formatTimeRange(task.due_time, task.end_time)}</span> : null}
+          {taskTimeBlock(task)?.date === cursor ? <span>{formatTimeRange(taskTimeBlock(task)!.start, taskTimeBlock(task)!.end)}</span> : null}
           <span>{priorityLabel(task.priority)}</span>
           {isTodayView && task.my_day_date === cursor ? <span className="day-source-chip is-planned">今日计划</span> : null}
+          {isTodayView && task.plan_date === cursor && task.my_day_date !== cursor ? <span className="day-source-chip is-planned">计划今天</span> : null}
           {isTodayView && task.due_date === cursor ? <span className="day-source-chip is-due">今天截止</span> : null}
           {isTodayView && cursor === today && task.due_date && task.due_date < today ? <span className="day-source-chip is-overdue">已逾期</span> : null}
           {conflictIds.has(task.id) ? (
@@ -558,6 +629,23 @@ function DayBoard() {
               ? "这里汇总所有未完成任务，不受今日或是否设置截止日期限制。"
               : "今日计划、今天截止与逾期事项集中在这里，每项任务只展示一次。"}
           </p>
+          {isTodayView && pending > 0 ? (
+            <div className={`day-capacity ${dayCapacity.overCapacity ? "is-over" : ""}`}>
+              <div className="day-capacity-copy">
+                <strong>已估时任务：{plannedTimeLabel}</strong>
+                <span>
+                  {dayCapacity.overCapacity ? "超过 8 小时参考值" : "按 8 小时作容量参考"}
+                  {dayCapacity.unknownCount ? ` · ${dayCapacity.unknownCount} 项未填预计耗时` : ""}
+                </span>
+              </div>
+              <div className="day-capacity-track" role="progressbar"
+                aria-label="今日任务已估时占 8 小时参考值"
+                aria-valuemin={0} aria-valuemax={100}
+                aria-valuenow={Math.min(100, dayCapacity.percent)}>
+                <span style={{ width: `${Math.min(100, dayCapacity.percent)}%` }} />
+              </div>
+            </div>
+          ) : null}
           {isTodayView && conflictIds.size ? (
             <span className="plan-warning">
               {conflictIds.size} 项任务存在时间冲突
@@ -1056,6 +1144,15 @@ function WeekBoard() {
   const setCalendarCursor = useAppStore((s) => s.setCalendarCursor);
   const selectTask = useAppStore((s) => s.selectTask);
   const saveTask = useAppStore((s) => s.saveTask);
+  const [planningQuery, setPlanningQuery] = useState("");
+  const [localEvents, setLocalEvents] = useState<CalendarEvent[]>([]);
+  const [subscriptionEvents, setSubscriptionEvents] = useState<CalendarEvent[]>([]);
+  const [subscriptionInput, setSubscriptionInput] = useState("");
+  const [savedSubscriptionUrl, setSavedSubscriptionUrl] = useState("");
+  const [subscriptionSyncAt, setSubscriptionSyncAt] = useState(0);
+  const [subscriptionBusy, setSubscriptionBusy] = useState(false);
+  const subscriptionFetchingRef = useRef(false);
+  const calendarEvents = useMemo(() => [...localEvents, ...subscriptionEvents], [localEvents, subscriptionEvents]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const today = todayDateString();
   const weekStart = startOfWeek(cursor);
@@ -1064,15 +1161,92 @@ function WeekBoard() {
 
   const weekTasks = useMemo(() => {
     const end = addDays(weekStart, 6);
-    return allTasks.filter(
-      (t) =>
-        !t.parent_id &&
-        !t.deleted_at &&
-        t.due_date !== null &&
-        t.due_date >= weekStart &&
-        t.due_date <= end,
-    );
+    return allTasks.filter((t) => {
+      if (t.parent_id || t.deleted_at) return false;
+      return [taskTimeBlock(t)?.date, t.plan_date, t.due_date].some((date) =>
+        Boolean(date && date >= weekStart && date <= end));
+    });
   }, [allTasks, weekStart]);
+  const unplannedTasks = useMemo(() => allTasks.filter((task) =>
+    !task.parent_id && !task.deleted_at && isActiveTask(task) &&
+    !taskTimeBlock(task) &&
+    task.title.toLocaleLowerCase().includes(planningQuery.trim().toLocaleLowerCase())
+  ).sort((a, b) => a.priority - b.priority || a.sort_order - b.sort_order), [allTasks, planningQuery]);
+  const conflictIds = useMemo(() => new Set(days.flatMap((date) =>
+    [...findTimeConflictIds(weekTasks, date), ...weekTasks.filter((task) => {
+      const block = taskTimeBlock(task);
+      if (!block || block.date !== date) return false;
+      const start = parseTimeToMinutes(block.start) ?? 0;
+      const end = parseTimeToMinutes(block.end) ?? start + 60;
+      return calendarEvents.some((event) => {
+        const slot = calendarEventSlot(event, date);
+        return Boolean(slot && start < slot.end && slot.start < end);
+      });
+    }).map((task) => task.id)])), [days, weekTasks, calendarEvents]);
+
+  useEffect(() => {
+    void Promise.all([getSetting("calendar.local_events"), getSetting("calendar.subscription_events"),
+      getSetting("calendar.subscription_url"), getSetting("calendar.subscription_last_sync")]).then(([local, remote, url, last]) => {
+      const readEvents = (raw: string | null) => {
+        try { const parsed = JSON.parse(raw ?? "[]"); return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.title === "string" && typeof item.start === "string" && typeof item.end === "string") as CalendarEvent[] : []; }
+        catch { return []; }
+      };
+      setLocalEvents(readEvents(local)); setSubscriptionEvents(readEvents(remote));
+      setSubscriptionInput(url ?? ""); setSavedSubscriptionUrl(url ?? "");
+      setSubscriptionSyncAt(Number(last) || 0);
+    });
+  }, []);
+
+  const refreshSubscription = async (url: string, silent = false) => {
+    if (!url || subscriptionFetchingRef.current) return;
+    subscriptionFetchingRef.current = true;
+    setSubscriptionBusy(true);
+    try {
+      const events = await fetchCalendarSubscription(url);
+      const stamp = Date.now();
+      await setSetting("calendar.subscription_events", JSON.stringify(events));
+      await setSetting("calendar.subscription_last_sync", String(stamp));
+      setSubscriptionEvents(events); setSubscriptionSyncAt(stamp);
+      if (!silent) useAppStore.getState().setToast(`日历订阅已更新：${events.length} 项`);
+    } catch (reason) {
+      if (!silent) useAppStore.getState().setToast(reason instanceof Error ? reason.message : "日历订阅刷新失败");
+    } finally { subscriptionFetchingRef.current = false; setSubscriptionBusy(false); }
+  };
+
+  useEffect(() => {
+    if (!savedSubscriptionUrl) return;
+    if (Date.now() - subscriptionSyncAt >= 6 * 60 * 60 * 1000) void refreshSubscription(savedSubscriptionUrl, true);
+    const timer = window.setInterval(() => void refreshSubscription(savedSubscriptionUrl, true), 6 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [savedSubscriptionUrl, subscriptionSyncAt]);
+
+  const saveSubscription = async () => {
+    const url = subscriptionInput.trim();
+    if (!url) return;
+    try { if (new URL(url).protocol !== "https:") throw new Error("请输入 HTTPS 日历链接"); }
+    catch { useAppStore.getState().setToast("请输入有效的 HTTPS 日历链接"); return; }
+    await setSetting("calendar.subscription_url", url);
+    setSavedSubscriptionUrl(url);
+    await refreshSubscription(url);
+  };
+
+  const exportTaskCalendar = async () => {
+    try {
+      const path = await save({ defaultPath: "grow-with-time-tasks.ics", filters: [{ name: "iCalendar", extensions: ["ics"] }] });
+      if (!path) return;
+      await writeTextFile(path, buildTaskCalendarIcs(allTasks));
+      useAppStore.getState().setToast("任务日历已导出");
+    } catch { useAppStore.getState().setToast("任务日历导出失败"); }
+  };
+
+  const importCalendar = async (file?: File) => {
+    if (!file) return;
+    const events = parseIcsEvents(await file.text());
+    if (!events.length) { useAppStore.getState().setToast("没有读到可显示的日历事项"); return; }
+    setLocalEvents(events);
+    await setSetting("calendar.local_events", JSON.stringify(events));
+    useAppStore.getState().setToast(`已导入 ${events.length} 条日历事项`);
+  };
 
   const pending = weekTasks.filter(isActiveTask).length;
   const done = weekTasks.filter((t) => t.status === "completed").length;
@@ -1086,6 +1260,30 @@ function WeekBoard() {
     ((now.getHours() - hourStart) * 60 + now.getMinutes()) / 60 * slotH;
 
   const weekday = ["日", "一", "二", "三", "四", "五", "六"];
+  const asTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  const scheduleDrop = (event: DragEvent<HTMLDivElement>, date: string) => {
+    event.preventDefault();
+    const id = event.dataTransfer.getData("text/task");
+    const task = allTasks.find((item) => item.id === id);
+    if (!task || task.deleted_at || !isActiveTask(task)) return;
+    const old = taskTimeBlock(task);
+    const oldSpan = old
+      ? (parseTimeToMinutes(old.end) ?? 0) - (parseTimeToMinutes(old.start) ?? 0)
+      : 0;
+    const duration = Math.max(30, Math.min(180,
+      Math.ceil((oldSpan > 0 ? oldSpan : task.estimated_minutes ?? 60) / 30) * 30));
+    const y = Math.max(0, event.clientY - event.currentTarget.getBoundingClientRect().top);
+    const candidate = hourStart * 60 + Math.floor(y / slotH * 2) * 30;
+    const start = Math.max(hourStart * 60, Math.min(23 * 60 - duration, candidate));
+    void saveTask(id, {
+      plan_date: date,
+      plan_start: asTime(start),
+      plan_end: asTime(start + duration),
+      my_day_date: date,
+      flexible: 0,
+      schedule_locked: 1,
+    });
+  };
 
   // 自动滚到当前时间，避免晚上的任务看起来像“没显示”
   useEffect(() => {
@@ -1136,6 +1334,26 @@ function WeekBoard() {
         </div>
       </div>
 
+      <section className="week-planning-tray" aria-label="待安排任务">
+        <div><strong>待安排</strong><span>把任务拖入下方时间格，原截止日期会保留</span></div>
+        <input aria-label="搜索待安排任务" value={planningQuery} placeholder="筛选任务" onChange={(event) => setPlanningQuery(event.target.value)} />
+        <div className="week-planning-items">
+          {unplannedTasks.slice(0, 20).map((task) => <button type="button" key={task.id}
+            className="week-planning-chip" draggable
+            onDragStart={(event) => event.dataTransfer.setData("text/task", task.id)}
+            onClick={() => selectTask(task.id)}
+            title={task.due_date ? `截止 ${task.due_date}` : "无截止日期"}>
+            <span className={`prio p${task.priority}`}>P{task.priority}</span>{task.title}
+            {task.due_date ? <small>截止 {task.due_date.slice(5)}</small> : null}
+          </button>)}
+          {!unplannedTasks.length ? <span className="week-planning-empty">没有待安排的任务</span> : null}
+          {unplannedTasks.length > 20 ? <span className="week-planning-empty">还有 {unplannedTasks.length - 20} 项，可用搜索缩小范围</span> : null}
+        </div>
+      </section>
+
+      <div className="week-calendar-import"><span>外部日历 · {calendarEvents.length} 项，只读叠加</span><label className="btn-ghost">导入 .ics<input type="file" accept=".ics,text/calendar" onChange={(event) => { void importCalendar(event.target.files?.[0]); event.target.value = ""; }} /></label>{localEvents.length ? <button type="button" className="btn-ghost" onClick={() => { setLocalEvents([]); void setSetting("calendar.local_events", "[]"); }}>清除本地文件</button> : null}<button type="button" className="btn-ghost" onClick={() => void exportTaskCalendar()}>导出任务 .ics</button></div>
+      <div className="week-calendar-subscription"><input className="field" type="url" aria-label="日历订阅链接" placeholder="粘贴 HTTPS .ics 订阅链接" value={subscriptionInput} onChange={(event) => setSubscriptionInput(event.target.value)} /><button type="button" className="btn-ghost" disabled={subscriptionBusy || !subscriptionInput.trim()} onClick={() => void saveSubscription()}>保存并刷新</button>{savedSubscriptionUrl ? <><button type="button" className="btn-ghost" disabled={subscriptionBusy} onClick={() => void refreshSubscription(savedSubscriptionUrl)}>立即刷新</button><button type="button" className="btn-ghost" onClick={() => { setSavedSubscriptionUrl(""); setSubscriptionInput(""); setSubscriptionEvents([]); void Promise.all([setSetting("calendar.subscription_url", ""), setSetting("calendar.subscription_events", "[]")]); }}>取消订阅</button><small>上次刷新：{subscriptionSyncAt ? new Date(subscriptionSyncAt).toLocaleString("zh-CN") : "尚未成功"}</small></> : null}</div>
+
       {weekTasks.length ? (
         <div className="week-task-strip">
           {weekTasks.map((t) => (
@@ -1143,11 +1361,13 @@ function WeekBoard() {
               key={t.id}
               type="button"
               className={`week-chip ${t.status === "completed" ? "is-done" : ""}`}
+              draggable={isActiveTask(t)}
+              onDragStart={(event) => event.dataTransfer.setData("text/task", t.id)}
               onClick={() => selectTask(t.id)}
-              title={`${t.due_date} ${formatTimeRange(t.due_time, t.end_time)}`}
+              title={`${taskTimeBlock(t)?.date ?? t.due_date} ${taskTimeBlock(t) ? formatTimeRange(taskTimeBlock(t)!.start, taskTimeBlock(t)!.end) : ""}`}
             >
               <span className="week-chip-date">
-                {t.due_date?.slice(5)} {formatTimeRange(t.due_time, t.end_time)}
+                {(taskTimeBlock(t)?.date ?? t.plan_date ?? t.due_date)?.slice(5)} {taskTimeBlock(t) ? formatTimeRange(taskTimeBlock(t)!.start, taskTimeBlock(t)!.end) : "截止"}
               </span>
               {t.title}
             </button>
@@ -1182,18 +1402,20 @@ function WeekBoard() {
           </div>
           {days.map((date) => (
             <div key={date} className="week-allday-cell">
+              {calendarEvents.filter((event) => event.allDay && calendarEventOnDay(event, date)).map((event) => <span key={event.id} className="week-allday-event is-calendar" title={event.title}>{event.title}</span>)}
               {weekTasks
-                .filter((t) => t.due_date === date && !t.due_time)
+                .filter((t) => t.due_date === date)
                 .map((t) => (
                   <button
                     key={t.id}
                     type="button"
-                    className="week-allday-event"
+                    className="week-allday-event is-deadline"
                     onClick={() => selectTask(t.id)}
                   >
-                    {t.title}
+                    截止 · {t.title}
                   </button>
                 ))}
+              {weekTasks.filter((t) => t.plan_date === date && !taskTimeBlock(t)).map((t) => <button key={`plan:${t.id}`} type="button" className="week-allday-event" onClick={() => selectTask(t.id)}>计划 · {t.title}</button>)}
             </div>
           ))}
         </div>
@@ -1211,11 +1433,7 @@ function WeekBoard() {
               key={date}
               className="week-col"
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const id = e.dataTransfer.getData("text/task");
-                if (id) void saveTask(id, { due_date: date });
-              }}
+              onDrop={(event) => scheduleDrop(event, date)}
             >
               {hours.map((h) => (
                 <div key={h} className="week-slot" style={{ height: slotH }} />
@@ -1226,21 +1444,22 @@ function WeekBoard() {
                 <div className="now-line week-now" style={{ top: nowTop }} />
               ) : null}
               {weekTasks
-                .filter((t) => t.due_date === date && t.due_time)
+                .filter((t) => taskTimeBlock(t)?.date === date)
                 .map((t) => {
-                  const startMin = parseTimeToMinutes(t.due_time)!;
+                  const block = taskTimeBlock(t)!;
+                  const startMin = parseTimeToMinutes(block.start)!;
                   const endMin =
-                    parseTimeToMinutes(t.end_time) ?? startMin + 60;
+                    parseTimeToMinutes(block.end) ?? startMin + 60;
                   const duration = Math.max(30, endMin - startMin);
                   const top =
                     ((startMin - hourStart * 60) / 60) * slotH;
                   const height = Math.max(28, (duration / 60) * slotH);
-                  const timeLabel = formatTimeRange(t.due_time, t.end_time);
+                  const timeLabel = formatTimeRange(block.start, block.end);
                   const compact = height < 44;
                   return (
                     <div
                       key={t.id}
-                      className={`week-event ${compact ? "is-compact" : ""} ${t.status === "completed" ? "is-done" : ""}`}
+                      className={`week-event ${compact ? "is-compact" : ""} ${t.status === "completed" ? "is-done" : ""} ${conflictIds.has(t.id) ? "is-conflict" : ""}`}
                       style={{
                         top: Math.max(0, top),
                         height,
@@ -1259,6 +1478,13 @@ function WeekBoard() {
                     </div>
                   );
                 })}
+              {calendarEvents.filter((event) => !event.allDay && calendarEventOnDay(event, date)).map((event) => {
+                const slot = calendarEventSlot(event, date)!;
+                if (slot.end <= hourStart * 60 || slot.start >= 23 * 60) return null;
+                const top = Math.max(0, (slot.start - hourStart * 60) / 60 * slotH);
+                const height = Math.max(25, (Math.min(slot.end, 23 * 60) - Math.max(slot.start, hourStart * 60)) / 60 * slotH);
+                return <div key={event.id} className="week-calendar-event" style={{ top, height }} title={event.title}><span>日历</span>{event.title}</div>;
+              })}
             </div>
           ))}
         </div>
@@ -1507,6 +1733,7 @@ function TaskCollectionView({
                 meta={(
                   <>
                     <span>{formatDueDate(task.due_date)}</span>
+                    {task.plan_date ? <span>计划 {task.plan_date}</span> : null}
                     {task.due_time ? <span>{formatTimeRange(task.due_time, task.end_time)}</span> : null}
                     <span>{priorityLabel(task.priority)}</span>
                     {task.status === "completed" && task.completed_at ? (
@@ -1595,6 +1822,7 @@ export function MainWorkspace() {
   }
   if (nav === "growth") return <Suspense fallback={<div className="empty-state">正在加载成长数据…</div>}><GrowthView /></Suspense>;
   if (nav === "daily-reflection") return <Suspense fallback={<div className="empty-state">正在打开今日拾光…</div>}><MomentsView mode="today" /></Suspense>;
+  if (nav === "moment-timeline") return <Suspense fallback={<div className="empty-state">正在打开时光线…</div>}><MomentsTimelineView /></Suspense>;
   if (nav === "inspirations") return <Suspense fallback={<div className="empty-state">正在打开拾念箱…</div>}><MomentsView mode="ideas" /></Suspense>;
   if (nav === "future-letters") return <Suspense fallback={<div className="empty-state">正在打开拾光变迁…</div>}><MomentsView mode="letters" /></Suspense>;
   if (nav === "anniversaries") {

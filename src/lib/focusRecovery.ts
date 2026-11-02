@@ -7,6 +7,7 @@ export type PersistedFocus = {
   plannedSec: number;
   lastHeartbeatAt?: number;
   hiddenAt?: number | null;
+  mode?: "pomodoro" | "flowtime";
 };
 
 export type FocusRecovery = {
@@ -64,13 +65,14 @@ export function interpretOpenFocus(
       ? finiteMs(persisted.lastHeartbeatAt) ?? finiteMs(persisted.hiddenAt)
       : null;
   const activitySettleAt = Math.max(started, lastAlive ?? started);
+  const isFlowtime = (persisted?.mode ?? session.mode) === "flowtime";
   return {
     session,
     endsAt,
     remainingSec,
-    canContinue: Number.isFinite(startedMs) && remainingSec > 0,
+    canContinue: !isFlowtime && Number.isFinite(startedMs) && remainingSec > 0,
     activitySettleAt,
-    plannedSettleAt: endsAt,
+    plannedSettleAt: isFlowtime ? activitySettleAt : endsAt,
     extraCount: extras.length,
     extras,
   };

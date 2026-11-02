@@ -1,6 +1,28 @@
 import type { Task, TaskUpdate } from "@/types";
 import { parseTimeToMinutes } from "@/lib/dates";
 
+export function taskTimeBlock(task: Task): { date: string; start: string; end: string } | null {
+  if (task.plan_date && !task.plan_start) return null;
+  if (task.plan_date && task.plan_start) {
+    const start = parseTimeToMinutes(task.plan_start);
+    if (start === null) return null;
+    return {
+      date: task.plan_date,
+      start: task.plan_start,
+      end: task.plan_end ?? minutesToTime(start + (task.estimated_minutes ?? 60)),
+    };
+  }
+  // Older releases stored a work block in the deadline fields.
+  if (!task.due_date || !task.due_time) return null;
+  const start = parseTimeToMinutes(task.due_time);
+  if (start === null) return null;
+  return {
+    date: task.due_date,
+    start: task.due_time,
+    end: task.end_time ?? minutesToTime(start + (task.estimated_minutes ?? 60)),
+  };
+}
+
 export function parseReminderMinutes(input: string): number[] {
   return [...new Set(
     input
@@ -19,6 +41,22 @@ export function pendingEstimatedMinutes(tasks: Task[]): number {
     .reduce((sum, task) => sum + (task.estimated_minutes ?? 0), 0);
 }
 
+export function summarizeDayCapacity(tasks: Task[], capacityMinutes = 480) {
+  const active = tasks.filter((task) =>
+    !task.parent_id && !task.deleted_at &&
+    task.status !== "completed" && task.status !== "cancelled");
+  const estimated = active.filter((task) =>
+    Number.isFinite(task.estimated_minutes) && (task.estimated_minutes ?? 0) > 0);
+  const plannedMinutes = estimated.reduce((total, task) => total + task.estimated_minutes!, 0);
+  return {
+    plannedMinutes,
+    unknownCount: active.length - estimated.length,
+    capacityMinutes,
+    percent: capacityMinutes > 0 ? Math.round(plannedMinutes / capacityMinutes * 100) : 0,
+    overCapacity: plannedMinutes > capacityMinutes,
+  };
+}
+
 export function buildDeferredDateUpdate(
   scope: "myday" | "due",
   date: string,
@@ -30,41 +68,42 @@ export function buildDeferredDateUpdate(
 
 /** Defer a task shown on the today board to another date. */
 export function buildTaskDeferredUpdate(
-  task: Pick<Task, "my_day_date" | "due_date">,
+  task: Pick<Task, "my_day_date" | "due_date"> & { plan_date?: string | null },
   cursor: string,
   date: string,
-  today: string,
+  _today: string,
 ): TaskUpdate {
   const update: TaskUpdate = {};
   if (task.my_day_date === cursor) {
     update.my_day_date = date;
   }
-  const overdue =
-    Boolean(task.due_date) && task.due_date! < today && cursor === today;
-  if (task.due_date === cursor || overdue) {
-    update.due_date = date;
+  if (task.plan_date === cursor) {
+    update.plan_date = date;
   }
-  if (!update.my_day_date && !update.due_date) {
+  if (!update.my_day_date && !update.plan_date) {
     update.my_day_date = date;
   }
   return update;
 }
 
-export function findTimeConflictIds(tasks: Task[]): Set<string> {
+export function findTimeConflictIds(tasks: Task[], date?: string): Set<string> {
   const planned = tasks
     .filter(
       (task) =>
         task.status !== "completed" &&
         task.status !== "cancelled" &&
-        task.due_time,
+        taskTimeBlock(task) &&
+        (!date || taskTimeBlock(task)?.date === date),
     )
     .map((task) => {
-      const start = parseTimeToMinutes(task.due_time) ?? 0;
+      const block = taskTimeBlock(task)!;
+      const start = parseTimeToMinutes(block.start) ?? 0;
       return {
         task,
+        date: block.date,
         start,
         end:
-          parseTimeToMinutes(task.end_time) ??
+          parseTimeToMinutes(block.end) ??
           start + (task.estimated_minutes ?? 60),
       };
     });
@@ -73,6 +112,7 @@ export function findTimeConflictIds(tasks: Task[]): Set<string> {
     for (let j = i + 1; j < planned.length; j++) {
       const a = planned[i];
       const b = planned[j];
+      if (a.date !== b.date) continue;
       if (a.start < b.end && b.start < a.end) {
         conflicts.add(a.task.id);
         conflicts.add(b.task.id);
@@ -112,18 +152,18 @@ export function findFirstAvailableTimeSlot(
   const occupied = tasks
     .filter(
       (task) =>
-        (task.due_date === date || task.my_day_date === date) &&
+        taskTimeBlock(task)?.date === date &&
         task.status !== "completed" &&
-        task.status !== "cancelled" &&
-        task.due_time,
+        task.status !== "cancelled",
     )
     .map((task) => {
-      const start = parseTimeToMinutes(task.due_time) ?? 0;
+      const block = taskTimeBlock(task)!;
+      const start = parseTimeToMinutes(block.start) ?? 0;
       return {
         start,
         end: Math.max(
           start + 15,
-          parseTimeToMinutes(task.end_time) ??
+          parseTimeToMinutes(block.end) ??
             start + (task.estimated_minutes ?? 60),
         ),
       };
@@ -146,6 +186,7 @@ export function suggestDaySchedule(
   tasks: Task[],
   workStart = 9 * 60,
   workEnd = 18 * 60,
+  date?: string,
 ): ScheduleSuggestion[] {
   const taskMap = new Map(tasks.map((task) => [task.id, task]));
   const occupied = tasks
@@ -154,14 +195,16 @@ export function suggestDaySchedule(
         task.status !== "completed" &&
         task.status !== "cancelled" &&
         !task.flexible &&
-        task.due_time != null,
+        taskTimeBlock(task) != null &&
+        (!date || taskTimeBlock(task)?.date === date),
     )
     .map((task) => {
-      const start = parseTimeToMinutes(task.due_time) ?? workStart;
+      const block = taskTimeBlock(task)!;
+      const start = parseTimeToMinutes(block.start) ?? workStart;
       return {
         start,
         end:
-          parseTimeToMinutes(task.end_time) ??
+          parseTimeToMinutes(block.end) ??
           start + (task.estimated_minutes ?? 60),
       };
     })

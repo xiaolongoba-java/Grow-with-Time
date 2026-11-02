@@ -62,7 +62,7 @@ export function filterTasksByView(
         (t) =>
           isActiveTask(t) &&
           ((t.due_date !== null && t.due_date <= today) ||
-            t.my_day_date === today),
+            t.my_day_date === today || t.plan_date === today),
       );
       break;
     case "inbox":

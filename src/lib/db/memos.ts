@@ -1,6 +1,6 @@
 import type { Memo } from "@/types";
 import { createId, nowIso } from "@/lib/dates";
-import { getDb } from "./client";
+import { getDb, type DatabaseClient } from "./client";
 
 /* Memos / 备忘录 */
 function mapMemo(row: Memo): Memo {
@@ -16,8 +16,8 @@ function mapMemo(row: Memo): Memo {
 
 export async function fetchMemos(options?: {
   archived?: boolean | "all";
-}): Promise<Memo[]> {
-  const db = await getDb();
+}, client?: DatabaseClient): Promise<Memo[]> {
+  const db = client ?? await getDb();
   const archived = options?.archived ?? false;
   const where =
     archived === "all" ? "" : `WHERE archived=${archived ? 1 : 0}`;

@@ -7,23 +7,20 @@ import type {
   TaskUpdate,
 } from "@/types";
 import {
-  addMinutesToTime,
   createId,
   ensureEndAfterStart,
   nowIso,
-  nowTimeString,
-  todayDateString,
 } from "@/lib/dates";
 import { localDateKey } from "@/lib/growth";
-import { getDb, mapTask, saveTaskPlanningMetadata, TASK_SELECT, withTransaction } from "./client";
+import { getDb, mapTask, saveTaskPlanningMetadata, TASK_SELECT, withAtomicTransaction, type DatabaseClient } from "./client";
 import { linkTag } from "./taxonomy";
 import { addGoalEntry, refreshGoalProgress, refreshProjectGoals, removeGoalEntryBySource } from "./growth";
 import { getSetting, setSetting } from "./settings";
 import { isRecyclableGeneratedTask, nextOccurrence, nextRepeatTaskDraft } from "@/lib/repeat";
 import { expandIdsWithChildren, selectRestoreIds } from "@/lib/taskTree";
 
-export async function fetchTasks(includeDeleted = false): Promise<Task[]> {
-  const db = await getDb();
+export async function fetchTasks(includeDeleted = false, client?: DatabaseClient): Promise<Task[]> {
+  const db = client ?? await getDb();
   const query = includeDeleted
     ? `${TASK_SELECT} ORDER BY tasks.sort_order ASC, tasks.created_at DESC`
     : `${TASK_SELECT} WHERE tasks.deleted_at IS NULL ORDER BY tasks.sort_order ASC, tasks.created_at DESC`;
@@ -40,11 +37,10 @@ export async function fetchTrashTasks(): Promise<Task[]> {
 }
 
 export async function createTask(draft: TaskDraft): Promise<Task> {
-  return withTransaction(() => createTaskWithinTransaction(draft));
+  return withAtomicTransaction((db) => createTaskWithinTransaction(draft, db));
 }
 
-async function createTaskWithinTransaction(draft: TaskDraft): Promise<Task> {
-  const db = await getDb();
+export async function createTaskWithinTransaction(draft: TaskDraft, db: DatabaseClient): Promise<Task> {
   const timestamp = nowIso();
   const isSubtask = Boolean(draft.parent_id);
   let start: string | null;
@@ -53,14 +49,10 @@ async function createTaskWithinTransaction(draft: TaskDraft): Promise<Task> {
     start = draft.due_time ?? null;
     end = draft.end_time ?? null;
   } else {
-    start =
-      draft.due_time === undefined || draft.due_time === null || draft.due_time === ""
-        ? nowTimeString()
-        : draft.due_time;
-    end =
-      draft.end_time === undefined || draft.end_time === null || draft.end_time === ""
-        ? addMinutesToTime(start, 60)
-        : ensureEndAfterStart(start, draft.end_time);
+    start = draft.due_time || null;
+    end = start
+      ? draft.end_time ? ensureEndAfterStart(start, draft.end_time) : null
+      : null;
   }
 
   const task: Task = {
@@ -70,7 +62,7 @@ async function createTaskWithinTransaction(draft: TaskDraft): Promise<Task> {
     notes: draft.notes?.trim() ?? "",
     priority: draft.priority ?? 3,
     status: "pending",
-    due_date: draft.due_date === undefined ? todayDateString() : draft.due_date,
+    due_date: draft.due_date ?? null,
     due_time: start,
     end_time: end,
     sort_order: Date.now(),
@@ -85,6 +77,9 @@ async function createTaskWithinTransaction(draft: TaskDraft): Promise<Task> {
       draft.reminder_minutes ??
       (draft.remind_minutes != null ? [draft.remind_minutes] : []),
     estimated_minutes: draft.estimated_minutes ?? null,
+    plan_date: draft.plan_date ?? null,
+    plan_start: draft.plan_start ?? null,
+    plan_end: draft.plan_end ?? null,
     project_id: draft.project_id ?? null,
     my_day_date: draft.my_day_date ?? null,
     blocked_by_id: draft.blocked_by_id ?? null,
@@ -138,12 +133,12 @@ async function createTaskWithinTransaction(draft: TaskDraft): Promise<Task> {
       task.generated_from_id,
     ],
   );
-  await saveTaskPlanningMetadata(task);
-  await recordTaskEvent(task.id, "created", null, task);
+  await saveTaskPlanningMetadata(task, db);
+  await recordTaskEvent(task.id, "created", null, task, "", db);
 
   if (draft.tagIds?.length) {
     for (const tagId of draft.tagIds) {
-      await linkTag(task.id, tagId);
+      await linkTag(task.id, tagId, db);
     }
   }
 
@@ -154,8 +149,8 @@ export async function updateTask(
   id: string,
   updates: TaskUpdate,
 ): Promise<Task | null> {
-  return withTransaction(async () => {
-    const { task } = await updateTaskWithinTransaction(id, updates);
+  return withAtomicTransaction(async (db) => {
+    const { task } = await updateTaskWithinTransaction(id, updates, db);
     return task;
   });
 }
@@ -163,8 +158,8 @@ export async function updateTask(
 async function updateTaskWithinTransaction(
   id: string,
   updates: TaskUpdate,
+  db: DatabaseClient,
 ): Promise<{ task: Task | null; spawned: Task | null }> {
-  const db = await getDb();
   const existing = await db.select<Task[]>(
     `${TASK_SELECT} WHERE tasks.id = $1 LIMIT 1`,
     [id],
@@ -244,13 +239,13 @@ async function updateTaskWithinTransaction(
       id,
     ],
   );
-  await saveTaskPlanningMetadata(next);
-  await recordTaskEvent(id, "updated", current, next);
+  await saveTaskPlanningMetadata(next, db);
+  await recordTaskEvent(id, "updated", current, next, "", db);
   const goalLinkChanged =
     current.goal_id !== next.goal_id ||
     current.goal_contribution !== next.goal_contribution;
   if (current.status === "completed" && goalLinkChanged && current.goal_id) {
-    await removeGoalEntryBySource(current.goal_id, "task", current.id);
+    await removeGoalEntryBySource(current.goal_id, "task", current.id, db);
   }
   if (
     next.goal_id &&
@@ -264,22 +259,22 @@ async function updateTaskWithinTransaction(
       source_type: "task",
       source_id: next.id,
       note: next.title,
-    });
+    }, db);
   } else if (current.goal_id && current.status === "completed" && next.status !== "completed") {
-    await removeGoalEntryBySource(current.goal_id, "task", current.id);
+    await removeGoalEntryBySource(current.goal_id, "task", current.id, db);
   }
   const affectedProjectIds = new Set(
     [current.project_id, next.project_id].filter((value): value is string => Boolean(value)),
   );
   for (const projectId of affectedProjectIds) {
-    await refreshProjectGoals(projectId);
+    await refreshProjectGoals(projectId, db);
   }
 
   let spawned: Task | null = null;
   if (current.status === "completed" && next.status !== "completed") {
-    await recycleGeneratedOccurrences(current);
+    await recycleGeneratedOccurrences(current, db);
   } else if (current.status !== "completed" && next.status === "completed") {
-    spawned = await spawnRepeatOccurrence(current);
+    spawned = await spawnRepeatOccurrence(current, db);
   }
 
   if (next.parent_id && current.status !== next.status) {
@@ -291,9 +286,9 @@ async function updateTaskWithinTransaction(
           "SELECT COUNT(*) count FROM tasks WHERE parent_id=$1 AND deleted_at IS NULL AND status NOT IN ('completed','cancelled')",
           [parent.id],
         );
-        if ((remaining[0]?.count ?? 0) === 0) await updateTaskWithinTransaction(parent.id, { status: "completed" });
+        if ((remaining[0]?.count ?? 0) === 0) await updateTaskWithinTransaction(parent.id, { status: "completed" }, db);
       } else if (current.status === "completed" && next.status !== "completed" && parent.status === "completed") {
-        await updateTaskWithinTransaction(parent.id, { status: "pending" });
+        await updateTaskWithinTransaction(parent.id, { status: "pending" }, db);
       }
     }
   }
@@ -307,8 +302,9 @@ export async function recordTaskEvent(
   before: unknown,
   after: unknown,
   note = "",
+  client?: DatabaseClient,
 ): Promise<void> {
-  const db = await getDb();
+  const db = client ?? await getDb();
   await db.execute(
     `INSERT INTO task_events
       (id, task_id, event_type, before_json, after_json, note, created_at)
@@ -336,6 +332,7 @@ export async function fetchTaskEvents(taskId: string): Promise<TaskEvent[]> {
 
 export async function startFocusSession(
   taskId: string | null,
+  mode: FocusSession["mode"] = "pomodoro",
 ): Promise<FocusSession> {
   const db = await getDb();
   const stamp = nowIso();
@@ -346,12 +343,14 @@ export async function startFocusSession(
     ended_at: null,
     duration_sec: 0,
     interruption_reason: null,
+    mode,
+    note: "",
     created_at: stamp,
   };
   await db.execute(
     `INSERT INTO focus_sessions
-      (id, task_id, started_at, ended_at, duration_sec, interruption_reason, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      (id, task_id, started_at, ended_at, duration_sec, interruption_reason, mode, note, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [
       session.id,
       session.task_id,
@@ -359,6 +358,8 @@ export async function startFocusSession(
       session.ended_at,
       session.duration_sec,
       session.interruption_reason,
+      session.mode,
+      session.note,
       session.created_at,
     ],
   );
@@ -369,9 +370,9 @@ export async function finishFocusSession(
   id: string,
   interruptionReason?: string | null,
   endedAt = nowIso(),
+  note = "",
 ): Promise<boolean> {
-  return withTransaction(async () => {
-    const db = await getDb();
+  return withAtomicTransaction(async (db) => {
     const rows = await db.select<FocusSession[]>(
       "SELECT * FROM focus_sessions WHERE id = $1 LIMIT 1",
       [id],
@@ -387,9 +388,9 @@ export async function finishFocusSession(
         : 0;
     const result = await db.execute(
       `UPDATE focus_sessions
-       SET ended_at = $1, duration_sec = $2, interruption_reason = $3
-       WHERE id = $4 AND ended_at IS NULL`,
-      [ended, durationSec, interruptionReason ?? null, id],
+       SET ended_at = $1, duration_sec = $2, interruption_reason = $3, note = $4
+       WHERE id = $5 AND ended_at IS NULL`,
+      [ended, durationSec, interruptionReason ?? null, note.trim(), id],
     );
     if (!result.rowsAffected) return false;
     if (session.task_id && durationSec > 0) {
@@ -406,6 +407,8 @@ export async function finishFocusSession(
         "time_logged",
         null,
         { minutes, interruptionReason: interruptionReason ?? null },
+        "",
+        db,
       );
       const taskRows = await db.select<Task[]>(
         `${TASK_SELECT} WHERE tasks.id = $1 LIMIT 1`,
@@ -420,7 +423,7 @@ export async function finishFocusSession(
           source_type: "focus",
           source_id: id,
           note: `专注：${task.title}`,
-        });
+        }, db);
       }
     }
     return true;
@@ -471,6 +474,11 @@ export async function fetchFocusSessions(
     : db.select<FocusSession[]>(
         "SELECT * FROM focus_sessions ORDER BY started_at DESC LIMIT 500",
       );
+}
+
+export async function updateFocusSessionNote(id: string, note: string): Promise<void> {
+  const db = await getDb();
+  await db.execute("UPDATE focus_sessions SET note=$1 WHERE id=$2 AND ended_at IS NOT NULL", [note.trim(), id]);
 }
 
 export async function saveDaySnapshot(
@@ -560,15 +568,14 @@ export async function fetchDaySnapshots(): Promise<DaySnapshot[]> {
 export async function reorderTasks(
   orderedIds: string[],
 ): Promise<void> {
-  const db = await getDb();
   const base = Date.now();
-  for (let i = 0; i < orderedIds.length; i++) {
-    await db.execute("UPDATE tasks SET sort_order=$1, updated_at=$2 WHERE id=$3", [
-      base + i,
-      nowIso(),
-      orderedIds[i],
-    ]);
-  }
+  await withAtomicTransaction(async (db) => {
+    for (let i = 0; i < orderedIds.length; i++) {
+      await db.execute("UPDATE tasks SET sort_order=$1, updated_at=$2 WHERE id=$3", [
+        base + i, nowIso(), orderedIds[i],
+      ]);
+    }
+  });
 }
 
 export async function batchSetTaskStatus(
@@ -577,29 +584,26 @@ export async function batchSetTaskStatus(
 ): Promise<void> {
   if (!ids.length) return;
   if (status === "completed" || status === "pending") {
-    await withTransaction(async () => {
-      const db = await getDb();
+    await withAtomicTransaction(async (db) => {
       for (const id of ids) {
-      const existing = await db.select<Task[]>(
-        `${TASK_SELECT} WHERE tasks.id = $1 LIMIT 1`,
-        [id],
-      );
-      if (!existing.length) continue;
-      const current = mapTask(existing[0]);
-      if (status === "completed" && current.status !== "completed") {
-        await toggleTaskCompleteWithinTransaction(id);
-      } else if (status === "pending" && current.status === "completed") {
-        await toggleTaskCompleteWithinTransaction(id);
-      } else if (current.status !== status) {
-        await updateTaskWithinTransaction(id, { status });
-      }
+        const existing = await db.select<Task[]>(
+          `${TASK_SELECT} WHERE tasks.id = $1 LIMIT 1`, [id],
+        );
+        if (!existing.length) continue;
+        const current = mapTask(existing[0]);
+        if (status === "completed" && current.status !== "completed") {
+          await toggleTaskCompleteWithinTransaction(id, db);
+        } else if (status === "pending" && current.status === "completed") {
+          await toggleTaskCompleteWithinTransaction(id, db);
+        } else if (current.status !== status) {
+          await updateTaskWithinTransaction(id, { status }, db);
+        }
       }
     });
     return;
   }
-  const db = await getDb();
   const stamp = nowIso();
-  await withTransaction(async () => {
+  await withAtomicTransaction(async (db) => {
     for (const id of ids) {
       await db.execute(
         `UPDATE tasks SET status=$1, updated_at=$2,
@@ -608,14 +612,14 @@ export async function batchSetTaskStatus(
         [status, stamp, id],
       );
     }
+    for (const id of ids) {
+      await recordTaskEvent(id, "batch_status", null, { status }, "", db);
+    }
   });
-  for (const id of ids) {
-    await recordTaskEvent(id, "batch_status", null, { status });
-  }
 }
 
-async function loadTaskFamily(ids: string[]): Promise<string[]> {
-  const db = await getDb();
+async function loadTaskFamily(ids: string[], client?: DatabaseClient): Promise<string[]> {
+  const db = client ?? await getDb();
   const rows = await db.select<{ id: string; parent_id: string | null }[]>(
     "SELECT id, parent_id FROM tasks",
   );
@@ -624,10 +628,9 @@ async function loadTaskFamily(ids: string[]): Promise<string[]> {
 
 export async function batchSoftDeleteTasks(ids: string[]): Promise<void> {
   if (!ids.length) return;
-  const targetIds = await loadTaskFamily(ids);
-  const db = await getDb();
   const stamp = nowIso();
-  await withTransaction(async () => {
+  await withAtomicTransaction(async (db) => {
+    const targetIds = await loadTaskFamily(ids, db);
     for (const id of targetIds) {
       await db.execute(
         "UPDATE tasks SET deleted_at=$1, updated_at=$1 WHERE id=$2 AND deleted_at IS NULL",
@@ -635,28 +638,25 @@ export async function batchSoftDeleteTasks(ids: string[]): Promise<void> {
       );
     }
     for (const id of targetIds) {
-      await recordTaskEvent(id, "deleted", null, null);
+      await recordTaskEvent(id, "deleted", null, null, "", db);
     }
   });
 }
 
 export async function batchRestoreTasks(ids: string[]): Promise<void> {
   if (!ids.length) return;
-  const db = await getDb();
-  const placeholders = ids.map((_, index) => `$${index + 1}`).join(",");
-  const roots = await db.select<{ id: string; deleted_at: string | null }[]>(
-    `SELECT id, deleted_at FROM tasks WHERE id IN (${placeholders})`,
-    ids,
-  );
-  if (!roots.some((row) => row.deleted_at)) return;
-  const familyIds = await loadTaskFamily(ids);
-  const familyPlaceholders = familyIds.map((_, index) => `$${index + 1}`).join(",");
-  const family = await db.select<{ id: string; deleted_at: string | null }[]>(
-    `SELECT id, deleted_at FROM tasks WHERE id IN (${familyPlaceholders})`,
-    familyIds,
-  );
-  const targetIds = selectRestoreIds(roots, family);
-  await withTransaction(async () => {
+  await withAtomicTransaction(async (db) => {
+    const placeholders = ids.map((_, index) => `$${index + 1}`).join(",");
+    const roots = await db.select<{ id: string; deleted_at: string | null }[]>(
+      `SELECT id, deleted_at FROM tasks WHERE id IN (${placeholders})`, ids,
+    );
+    if (!roots.some((row) => row.deleted_at)) return;
+    const familyIds = await loadTaskFamily(ids, db);
+    const familyPlaceholders = familyIds.map((_, index) => `$${index + 1}`).join(",");
+    const family = await db.select<{ id: string; deleted_at: string | null }[]>(
+      `SELECT id, deleted_at FROM tasks WHERE id IN (${familyPlaceholders})`, familyIds,
+    );
+    const targetIds = selectRestoreIds(roots, family);
     for (const id of targetIds) {
       await db.execute(
         "UPDATE tasks SET deleted_at=NULL, updated_at=$1 WHERE id=$2",
@@ -669,13 +669,13 @@ export async function batchRestoreTasks(ids: string[]): Promise<void> {
 export async function toggleTaskComplete(
   id: string,
 ): Promise<{ task: Task | null; spawned: Task | null }> {
-  return withTransaction(() => toggleTaskCompleteWithinTransaction(id));
+  return withAtomicTransaction((db) => toggleTaskCompleteWithinTransaction(id, db));
 }
 
 async function toggleTaskCompleteWithinTransaction(
   id: string,
+  db: DatabaseClient,
 ): Promise<{ task: Task | null; spawned: Task | null }> {
-  const db = await getDb();
   const existing = await db.select<Task[]>(
     `${TASK_SELECT} WHERE tasks.id = $1 LIMIT 1`,
     [id],
@@ -684,14 +684,13 @@ async function toggleTaskCompleteWithinTransaction(
   const current = mapTask(existing[0]);
   return updateTaskWithinTransaction(id, {
     status: current.status === "completed" ? "pending" : "completed",
-  });
+  }, db);
 }
 
-async function spawnRepeatOccurrence(source: Task): Promise<Task | null> {
+async function spawnRepeatOccurrence(source: Task, db: DatabaseClient): Promise<Task | null> {
   if (!source.repeat_rule || source.parent_id !== null) return null;
   const draft = nextRepeatTaskDraft(source, new Date());
   if (!draft) return null;
-  const db = await getDb();
   const tags = await db.select<{ tag_id: string }[]>(
     "SELECT tag_id FROM task_tags WHERE task_id = $1",
     [source.id],
@@ -706,7 +705,7 @@ async function spawnRepeatOccurrence(source: Task): Promise<Task | null> {
       ...draft,
       generated_from_id: source.id,
       tagIds: tags.map((row) => row.tag_id),
-    });
+    }, db);
   } catch (error) {
     const raced = await db.select<Task[]>(
       `${TASK_SELECT} WHERE tasks.generated_from_id=$1 AND tasks.due_date=$2 AND tasks.deleted_at IS NULL LIMIT 1`,
@@ -717,12 +716,11 @@ async function spawnRepeatOccurrence(source: Task): Promise<Task | null> {
   }
 }
 
-async function recycleGeneratedOccurrences(source: Task): Promise<void> {
+async function recycleGeneratedOccurrences(source: Task, db: DatabaseClient): Promise<void> {
   const reference = new Date(source.completed_at ?? nowIso());
   const draft = nextRepeatTaskDraft(source, reference);
   if (!draft?.due_date) return;
   const expected = { due_date: draft.due_date, due_time: draft.due_time ?? null };
-  const db = await getDb();
   const linked = await db.select<Task[]>(
     `${TASK_SELECT} WHERE tasks.generated_from_id = $1 AND tasks.deleted_at IS NULL`,
     [source.id],
@@ -745,8 +743,7 @@ export async function restoreTask(id: string): Promise<void> {
 }
 
 export async function purgeTrash(): Promise<number> {
-  return withTransaction(async () => {
-    const db = await getDb();
+  return withAtomicTransaction(async (db) => {
     const before = await db.select<{ count: number }[]>(
       "SELECT COUNT(*) as count FROM tasks WHERE deleted_at IS NOT NULL",
     );
@@ -789,8 +786,8 @@ export async function purgeTrash(): Promise<number> {
        WHERE deleted_at IS NULL AND generated_from_id IN (${trash})`,
     );
     await db.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL");
-    for (const row of affectedGoals) await refreshGoalProgress(row.goal_id);
-    for (const row of affectedProjects) await refreshProjectGoals(row.project_id);
+    for (const row of affectedGoals) await refreshGoalProgress(row.goal_id, db);
+    for (const row of affectedProjects) await refreshProjectGoals(row.project_id, db);
     return before[0]?.count ?? 0;
   });
 }
@@ -799,17 +796,16 @@ const GENERATED_FROM_BACKFILL_KEY = "generated_from_backfill_v1";
 
 export async function backfillGeneratedFromIds(): Promise<number> {
   if ((await getSetting(GENERATED_FROM_BACKFILL_KEY)) === "1") return 0;
-  const tasks = await fetchTasks(true);
-  const db = await getDb();
   let updated = 0;
-  const completedRepeats = tasks.filter(
-    (item) =>
-      item.status === "completed" &&
-      item.repeat_rule &&
-      !item.parent_id &&
-      !item.deleted_at,
-  );
-  await withTransaction(async () => {
+  await withAtomicTransaction(async (db) => {
+    const tasks = await fetchTasks(true, db);
+    const completedRepeats = tasks.filter(
+      (item) =>
+        item.status === "completed" &&
+        item.repeat_rule &&
+        !item.parent_id &&
+        !item.deleted_at,
+    );
     for (const source of completedRepeats) {
       const expected = nextOccurrence(source);
       if (!expected) continue;
@@ -832,7 +828,7 @@ export async function backfillGeneratedFromIds(): Promise<number> {
       );
       updated += 1;
     }
-    await setSetting(GENERATED_FROM_BACKFILL_KEY, "1");
+    await setSetting(GENERATED_FROM_BACKFILL_KEY, "1", db);
   });
   return updated;
 }

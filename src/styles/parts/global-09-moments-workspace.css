@@ -598,6 +598,61 @@
 .ideas-capture-actions span { color: var(--text-muted); font-size: 11px; }
 .ideas-capture .btn-primary { width: auto; min-height: 36px; padding-inline: 16px; }
 
+.idea-box-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.idea-box-bar > span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.idea-box-bar button {
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 11px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+.idea-box-bar button.is-active {
+  color: var(--spark, var(--accent));
+  border-color: color-mix(in srgb, var(--spark, var(--accent)) 40%, var(--border));
+  background: color-mix(in srgb, var(--spark, var(--accent)) 10%, transparent);
+}
+.idea-box-new {
+  display: flex;
+  gap: 6px;
+  min-width: 168px;
+}
+.idea-box-new input {
+  flex: 1;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 10px;
+  color: var(--text-primary);
+  background: transparent;
+}
+.ideas-slip-box {
+  display: grid;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.ideas-slip-box select {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 10px;
+  color: var(--text-primary);
+  background: transparent;
+}
+
 .ideas-tabs {
   display: flex;
   gap: 22px;

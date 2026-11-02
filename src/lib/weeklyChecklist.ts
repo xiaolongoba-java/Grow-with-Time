@@ -55,8 +55,9 @@ export function shiftWeek(anchor: string, deltaWeeks: number): string {
 }
 
 export function taskDateInWeek(task: Task): string | null {
-  if (task.due_date) return task.due_date;
+  if (task.plan_date) return task.plan_date;
   if (task.my_day_date) return task.my_day_date;
+  if (task.due_date) return task.due_date;
   if (task.completed_at) {
     const stamp = Date.parse(task.completed_at);
     if (!Number.isNaN(stamp)) return localDateKey(new Date(stamp));
@@ -69,6 +70,7 @@ export function isTaskInWeek(task: Task, weekStart: string, weekEnd: string): bo
   if (task.status === "cancelled") return false;
 
   const dates = new Set<string>();
+  if (task.plan_date) dates.add(task.plan_date);
   if (task.due_date) dates.add(task.due_date);
   if (task.my_day_date) dates.add(task.my_day_date);
   if (task.completed_at) {
@@ -156,12 +158,14 @@ export function buildWeekBuckets(
   const days: DayBucket[] = weekDates.map((date) => {
     const dayTasks = weekTasks.filter((task) => {
       const primary =
-        task.due_date && task.due_date >= weekStart && task.due_date <= weekEnd
-          ? task.due_date
+        task.plan_date && task.plan_date >= weekStart && task.plan_date <= weekEnd
+          ? task.plan_date
           : task.my_day_date &&
               task.my_day_date >= weekStart &&
               task.my_day_date <= weekEnd
             ? task.my_day_date
+            : task.due_date && task.due_date >= weekStart && task.due_date <= weekEnd
+              ? task.due_date
             : taskDateInWeek(task);
       return primary === date;
     });

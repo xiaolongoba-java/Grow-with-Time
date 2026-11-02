@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Grow with Time",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "identifier": "com.minimal.todo",
   "build": {
     "frontendDist": "../dist",
@@ -91,9 +91,9 @@
         "label": "widget-calendar",
         "title": "月历",
         "width": 390,
-        "height": 360,
-        "minWidth": 340,
-        "minHeight": 320,
+        "height": 430,
+        "minWidth": 300,
+        "minHeight": 350,
         "x": 80,
         "y": 90,
         "visible": false,

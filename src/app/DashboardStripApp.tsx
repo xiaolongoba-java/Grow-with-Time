@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { LogicalSize } from "@tauri-apps/api/dpi";
+import { listen } from "@tauri-apps/api/event";
 import { notifyWidgetError, openMainWindow, runWidgetAction } from "@/lib/openMainWindow";
 import type { NavId } from "@/types";
 import { fetchTasks } from "@/lib/db/tasks";
@@ -34,7 +36,7 @@ import {
   listAnniversariesForWidget,
 } from "@/lib/anniversaries";
 import { emitDataChanged, bindVisibleDataRefresh } from "@/lib/widgetRefresh";
-import { restoreWidgetPosition } from "@/lib/widgetWindow";
+import { restoreWidgetPosition, toggleWidgetEdge } from "@/lib/widgetWindow";
 import { formatCountdown, liveRemaining } from "@/lib/timers";
 import type { Anniversary, Habit, HabitCheck, Inspiration, Memo, Task, Timer } from "@/types";
 
@@ -136,6 +138,8 @@ export function DashboardStripApp() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [privacyMode, setPrivacyMode] = useState(false);
+  const [layout, setLayout] = useState<"strip" | "grid">("strip");
+  const [edgeSide, setEdgeSide] = useState<"left" | "right" | null>(null);
   const ledgerAmountRef = useRef<HTMLInputElement>(null);
   const [month, setMonth] = useState(() => {
     const value = new Date();
@@ -242,10 +246,18 @@ export function DashboardStripApp() {
 
     const current = getCurrentWebviewWindow();
     const positionKey = "minimal.dashboard.position";
+    localStorage.removeItem(`${positionKey}.edge`);
     void restoreWidgetPosition(current, positionKey);
     let unlistenMoved: (() => void) | undefined;
+    let unlistenExpand: (() => void) | undefined;
+    void listen("widget:expand-edge", () => {
+      if (localStorage.getItem(`${positionKey}.edge`)) {
+        void toggleWidgetEdge(current, positionKey).then(setEdgeSide);
+      }
+    }).then((stop) => { unlistenExpand = stop; });
     void current
       .onMoved(({ payload }) => {
+        if (localStorage.getItem(`${positionKey}.edge`)) return;
         localStorage.setItem(
           positionKey,
           JSON.stringify({ x: payload.x, y: payload.y }),
@@ -259,9 +271,41 @@ export function DashboardStripApp() {
       unbind();
       window.clearInterval(tick);
       unlistenMoved?.();
+      unlistenExpand?.();
       delete document.documentElement.dataset.desktopWidget;
       delete document.body.dataset.desktopWidget;
     };
+  }, []);
+
+  const changeLayout = async (next: "strip" | "grid") => {
+    const current = getCurrentWebviewWindow();
+    if (next === "grid") {
+      if (localStorage.getItem("minimal.dashboard.layout") !== "grid") {
+        const size = await current.innerSize();
+        const scale = await current.scaleFactor();
+        localStorage.setItem("minimal.dashboard.strip-size", JSON.stringify({ width: size.width / scale, height: size.height / scale }));
+      }
+      await current.setMinSize(new LogicalSize(620, 420));
+      await current.setSize(new LogicalSize(680, 620));
+    } else {
+      const saved = JSON.parse(localStorage.getItem("minimal.dashboard.strip-size") ?? "null") as { width: number; height: number } | null;
+      await current.setMinSize(new LogicalSize(1240, 280));
+      await current.setSize(new LogicalSize(saved?.width && saved.width >= 1240 ? saved.width : 1450, saved?.height && saved.height >= 280 ? saved.height : 300));
+    }
+    localStorage.setItem("minimal.dashboard.layout", next);
+    setLayout(next);
+  };
+
+  useEffect(() => {
+    void changeLayout(localStorage.getItem("minimal.dashboard.layout") === "grid" ? "grid" : "strip")
+      .catch((error) => notifyWidgetError(error, "恢复仪表盘布局失败"));
+    let unlisten: (() => void) | undefined;
+    void listen<string>("widget:layout", (event) => {
+      if (event.payload === "grid" || event.payload === "strip") {
+        void changeLayout(event.payload).catch((error) => notifyWidgetError(error, "切换仪表盘布局失败"));
+      }
+    }).then((stop) => { unlisten = stop; });
+    return () => unlisten?.();
   }, []);
 
   useEffect(() => {
@@ -296,6 +340,10 @@ export function DashboardStripApp() {
       ).length,
     [tasks, today],
   );
+  const gridTodayTasks = useMemo(() => tasks.filter((task) =>
+    !task.parent_id && !task.deleted_at && !["completed", "cancelled"].includes(task.status) &&
+    (Boolean(task.due_date && task.due_date <= today) || task.my_day_date === today),
+  ).sort((a, b) => (a.due_date ?? today).localeCompare(b.due_date ?? today) || a.priority - b.priority), [tasks, today]);
 
   const widgetAnniversaries = useMemo(
     () => listAnniversariesForWidget(anniversaries, today, 4),
@@ -515,10 +563,14 @@ export function DashboardStripApp() {
     getCurrentWebviewWindow().hide(),
     "隐藏组件失败",
   );
+  const toggleEdge = () => void runWidgetAction(
+    toggleWidgetEdge(getCurrentWebviewWindow(), "minimal.dashboard.position").then(setEdgeSide),
+    "收起组件失败",
+  );
 
   return (
     <main
-      className={`dashboard-strip ${opacity === 0 ? "is-fully-transparent" : ""} ${opacity > 0 && isLightColor(color) ? "is-light" : ""}`}
+      className={`dashboard-strip ${layout === "grid" ? "is-grid" : ""} ${edgeSide ? "is-edge-collapsed" : ""} ${opacity === 0 ? "is-fully-transparent" : ""} ${opacity > 0 && isLightColor(color) ? "is-light" : ""}`}
       data-privacy={privacyMode ? "on" : "off"}
       style={
         {
@@ -547,6 +599,8 @@ export function DashboardStripApp() {
           <span data-tauri-drag-region>{formatLongDate(today)} · 数据已同步</span>
         </div>
         <div className="desktop-widget-actions">
+          <button type="button" title="收起到屏幕侧边" aria-label="收起到屏幕侧边" onClick={toggleEdge}>⇥</button>
+          <button type="button" title={layout === "grid" ? "切换横条" : "切换四宫格"} aria-label={layout === "grid" ? "切换横条" : "切换四宫格"} onClick={() => void runWidgetAction(changeLayout(layout === "grid" ? "strip" : "grid"), "切换仪表盘布局失败")}>▦</button>
           <button
             type="button"
             title="调整配色"
@@ -579,6 +633,7 @@ export function DashboardStripApp() {
           </button>
         </div>
       </header>
+      {edgeSide ? <button type="button" className={`widget-edge-tab is-${edgeSide}`} aria-label="展开桌面组件" title="展开桌面组件" onClick={toggleEdge}>▸</button> : null}
 
       {paletteOpen ? (
         <aside className="widget-palette dashboard-palette" aria-label="仪表盘配色">
@@ -612,6 +667,16 @@ export function DashboardStripApp() {
       ) : null}
 
       <div className="dashboard-strip-body">
+        <section className="dash-panel dash-grid-today">
+          <div className="dash-panel-title">今日任务 · {gridTodayTasks.length}</div>
+          <ul>
+            {gridTodayTasks.slice(0, 7).map((task) => (
+              <li key={task.id}><button type="button" title={privacyMode ? "无痕模式已开启" : task.title} onClick={() => openMain("today")}>{privacyMode ? "任务标题已隐藏" : task.title}</button></li>
+            ))}
+            {!gridTodayTasks.length ? <li className="dash-empty">今天暂无待办</li> : null}
+          </ul>
+          <button type="button" onClick={() => openMain("today")}>打开今日计划 →</button>
+        </section>
         <section
           className="dash-panel dash-greeting"
           role="button"

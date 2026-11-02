@@ -4,4 +4,8 @@ description = "Minimal custom commands for quick-add, float, inspiration, and no
 commands.allow = [
   "hide_float",
   "open_main_window",
+  "begin_database_transaction",
+  "database_transaction_execute",
+  "database_transaction_select",
+  "end_database_transaction",
 ]

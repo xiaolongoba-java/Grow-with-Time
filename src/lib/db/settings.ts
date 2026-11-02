@@ -2,7 +2,11 @@ import type { AiSettings, AppSettings, ThemeMode } from "@/types";
 import { nowIso, todayDateString } from "@/lib/dates";
 import { isPrivacyModeEnabled } from "@/lib/privacy";
 import { parseRepeatRule } from "@/lib/repeat";
-import { getDb } from "./client";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { normalizeBoardGroupBy } from "@/lib/board";
+import { clampIdleMinutes, DEFAULT_IDLE_PAUSE_MINUTES } from "@/lib/idle";
+import { getDb, withAtomicTransaction, type DatabaseClient } from "./client";
 
 /* Settings */
 export async function getSetting(key: string): Promise<string | null> {
@@ -14,16 +18,16 @@ export async function getSetting(key: string): Promise<string | null> {
   return rows[0]?.value ?? null;
 }
 
-export async function setSetting(key: string, value: string): Promise<void> {
-  const db = await getDb();
+export async function setSetting(key: string, value: string, client?: DatabaseClient): Promise<void> {
+  const db = client ?? await getDb();
   await db.execute(
     "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     [key, value],
   );
 }
 
-export async function getAllSettings(): Promise<Record<string, string>> {
-  const db = await getDb();
+export async function getAllSettings(client?: DatabaseClient): Promise<Record<string, string>> {
+  const db = client ?? await getDb();
   const rows = await db.select<{ key: string; value: string }[]>(
     "SELECT key, value FROM settings",
   );
@@ -49,6 +53,13 @@ export async function setThemeSetting(theme: ThemeMode): Promise<void> {
 
 export async function loadAppSettings(): Promise<AppSettings> {
   const s = await getAllSettings();
+  const isMainWindow = typeof window !== "undefined" &&
+    Boolean((window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) &&
+    getCurrentWebviewWindow().label === "main";
+  const baseUrl = s.ai_base_url || "https://api.openai.com/v1";
+  const aiKey = isMainWindow
+    ? await invoke<string>("get_ai_api_key", { baseUrl }).catch(() => s.ai_api_key || "")
+    : "";
   return {
     theme: parseThemeMode(s.theme),
     notifyAhead: Number(s.notify_ahead ?? 30),
@@ -61,18 +72,39 @@ export async function loadAppSettings(): Promise<AppSettings> {
     desktopWidgetMode: s.desktop_widget_mode === "classic" ? "classic" : "dashboard",
     desktopWidgetLayer: s.desktop_widget_layer === "bottom" ? "bottom" : "top",
     ai: {
-      baseUrl: s.ai_base_url || "https://api.openai.com/v1",
-      apiKey: s.ai_api_key || "",
+      baseUrl,
+      apiKey: aiKey,
       model: s.ai_model || "gpt-4o-mini",
     },
     onboardingComplete: s.onboarding_complete === "true",
+    focusWorkMinutes: boundedFocusSetting(s.focus_work_minutes, 25, 1, 180),
+    focusShortBreakMinutes: boundedFocusSetting(s.focus_short_break_minutes, 5, 1, 60),
+    focusLongBreakMinutes: boundedFocusSetting(s.focus_long_break_minutes, 15, 1, 120),
+    focusCyclesBeforeLongBreak: boundedFocusSetting(s.focus_cycles_before_long_break, 4, 1, 12),
+    focusAutoStartNext: s.focus_auto_start_next === "true",
+    focusIdlePause: s.focus_idle_pause !== "false",
+    focusIdleMinutes: clampIdleMinutes(
+      Number(s.focus_idle_minutes ?? DEFAULT_IDLE_PAUSE_MINUTES),
+    ),
+    boardGroupBy: normalizeBoardGroupBy(s.board_group_by),
   };
 }
 
+function boundedFocusSetting(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= min && value <= max ? Math.round(value) : fallback;
+}
+
 export async function saveAiSettings(ai: AiSettings): Promise<void> {
-  await setSetting("ai_base_url", ai.baseUrl);
-  await setSetting("ai_api_key", ai.apiKey);
-  await setSetting("ai_model", ai.model);
+  const previousBaseUrl = await getSetting("ai_base_url") || "https://api.openai.com/v1";
+  await invoke("set_ai_api_key", { baseUrl: ai.baseUrl, value: ai.apiKey });
+  await withAtomicTransaction(async (db) => {
+    await setSetting("ai_base_url", ai.baseUrl, db);
+    await setSetting("ai_model", ai.model, db);
+  });
+  if (previousBaseUrl !== ai.baseUrl) {
+    await invoke("set_ai_api_key", { baseUrl: previousBaseUrl, value: "" });
+  }
 }
 
 /** Move overdue pending tasks onto today's plan without rewriting the deadline. */
@@ -121,6 +153,7 @@ export type ActiveFocusState = {
   plannedSec: number;
   lastHeartbeatAt?: number;
   hiddenAt?: number | null;
+  mode?: "pomodoro" | "flowtime";
 };
 
 export async function saveActiveFocus(state: ActiveFocusState | null): Promise<void> {

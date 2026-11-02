@@ -4,12 +4,14 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type DragEvent,
 } from "react";
 import { useAppStore } from "@/store/app";
 import { parseTimeToMinutes, todayDateString } from "@/lib/dates";
 import type { Task } from "@/types";
 import { AppIcon } from "@/components/AppIcon";
 import { isActiveTask } from "@/lib/tasks";
+import { taskTimeBlock } from "@/lib/planning";
 
 const HOUR_START = 8;
 const HOUR_END = 23;
@@ -58,12 +60,14 @@ type LaidOut = {
   lane: number;
 };
 
-function layoutRows(tasks: Task[]): { items: LaidOut[]; laneCount: number } {
+function layoutRows(tasks: Task[], date: string): { items: LaidOut[]; laneCount: number } {
   const timed = tasks
     .map((task) => {
+      const sourceBlock = taskTimeBlock(task);
+      const block = sourceBlock?.date === date ? sourceBlock : null;
       const startMin =
-        parseTimeToMinutes(task.due_time) ?? HOUR_START * 60;
-      const endRaw = parseTimeToMinutes(task.end_time);
+        parseTimeToMinutes(block?.start ?? null) ?? HOUR_START * 60;
+      const endRaw = parseTimeToMinutes(block?.end ?? null);
       const endMin = Math.max(
         startMin + 30,
         endRaw ?? startMin + 60,
@@ -88,6 +92,7 @@ export function TodayTimeline() {
   const tasks = useAppStore((s) => s.tasks);
   const selectTask = useAppStore((s) => s.selectTask);
   const addTask = useAppStore((s) => s.addTask);
+  const saveTask = useAppStore((s) => s.saveTask);
   const selectedTaskId = useAppStore((s) => s.selectedTaskId);
   const today = todayDateString();
 
@@ -179,15 +184,26 @@ export function TodayTimeline() {
         (t) =>
           !t.parent_id &&
           isActiveTask(t) &&
-          (t.my_day_date === today || (t.due_date !== null && t.due_date <= today)),
+          (t.my_day_date === today || t.plan_date === today || (t.due_date !== null && t.due_date <= today)),
       ),
     [tasks, today],
   );
 
-  const { items, laneCount } = useMemo(
-    () => layoutRows(todayTasks),
-    [todayTasks],
-  );
+  const timedTasks = useMemo(() => todayTasks.filter((task) => taskTimeBlock(task)?.date === today), [todayTasks, today]);
+  const unscheduledTasks = useMemo(() => todayTasks.filter((task) => taskTimeBlock(task)?.date !== today), [todayTasks, today]);
+  const { items, laneCount } = useMemo(() => layoutRows(timedTasks, today), [timedTasks, today]);
+
+  const scheduleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const id = event.dataTransfer.getData("text/task");
+    const task = todayTasks.find((item) => item.id === id);
+    if (!task) return;
+    const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
+    const duration = Math.max(15, Math.min(180, Math.ceil((task.estimated_minutes ?? 60) / 15) * 15));
+    const start = Math.max(axisStart, Math.min(axisEnd - duration, Math.round((axisStart + x / SLOT_W * 60) / 15) * 15));
+    const asTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    void saveTask(id, { plan_date: today, plan_start: asTime(start), plan_end: asTime(start + duration), my_day_date: today, flexible: 0, schedule_locked: 1 });
+  };
 
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -321,6 +337,7 @@ export function TodayTimeline() {
             </div>
 
             <div className="timeline-dock-body">
+              {unscheduledTasks.length ? <div className="timeline-unscheduled"><span>未安排时间 · 拖入下方时间轴</span><div>{unscheduledTasks.map((task) => <button type="button" key={task.id} draggable onDragStart={(event) => event.dataTransfer.setData("text/task", task.id)} onClick={() => openTaskDetail(task.id)}>{task.title}</button>)}</div></div> : null}
               <div className="timeline-h-scroll" ref={scrollRef}>
                 <div
                   className="timeline-h-axis"
@@ -347,6 +364,8 @@ export function TodayTimeline() {
                   <div
                     className="timeline-h-lanes"
                     style={{ height: laneCount * LANE_H }}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={scheduleDrop}
                   >
                     {Array.from({ length: HOUR_COUNT }, (_, i) => (
                       <div
@@ -366,7 +385,9 @@ export function TodayTimeline() {
                     {items.map(({ task, startMin, endMin, lane }) => {
                       const left = minToX(startMin);
                       const width = Math.max(168, minToX(endMin) - left - 7);
-                      const range = formatRange(task.due_time, task.end_time);
+                      const sourceBlock = taskTimeBlock(task);
+                      const block = sourceBlock?.date === today ? sourceBlock : null;
+                      const range = formatRange(block?.start, block?.end);
                       const p = task.priority ?? 3;
                       return (
                         <button

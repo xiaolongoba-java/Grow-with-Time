@@ -1,4 +1,7 @@
 mod os_reminders;
+mod database_transaction;
+mod credentials;
+mod idle;
 mod desktop_organize;
 mod wallpaper;
 
@@ -29,6 +32,23 @@ use std::{
 const DB_URL: &str = "sqlite:app.db";
 const DATABASE_BACKUP_DIR: &str = "database-backups";
 const PENDING_RESTORE_FILE: &str = "pending-database-restore";
+
+/// Only a database created on this launch receives new install defaults.
+struct FreshDatabase(bool);
+
+fn apply_fresh_privacy_default(app: &AppHandle) -> Result<(), String> {
+    let database = app.path().app_data_dir().map_err(|error| error.to_string())?.join("app.db");
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(database)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(10));
+    tauri::async_runtime::block_on(async {
+        let mut connection = SqliteConnection::connect_with(&options).await?;
+        sqlx::query("UPDATE settings SET value='false' WHERE key='privacy_mode'")
+            .execute(&mut connection).await?;
+        Ok::<(), sqlx::Error>(())
+    }).map_err(|error| error.to_string())
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1017,6 +1037,107 @@ INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','25');
 "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 26,
+            description: "inspiration_collections",
+            sql: r#"
+CREATE TABLE IF NOT EXISTS inspiration_collections (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 24),
+  last_used_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+ALTER TABLE inspirations ADD COLUMN collection_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_inspirations_collection
+  ON inspirations(collection_id, created_at DESC);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','26');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 27,
+            description: "separate_task_time_blocks_from_deadlines",
+            sql: r#"
+ALTER TABLE task_planning_metadata ADD COLUMN plan_date TEXT;
+ALTER TABLE task_planning_metadata ADD COLUMN plan_start TEXT;
+ALTER TABLE task_planning_metadata ADD COLUMN plan_end TEXT;
+CREATE INDEX IF NOT EXISTS idx_task_planning_date
+  ON task_planning_metadata(plan_date, plan_start);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','27');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 28,
+            description: "inspiration_source_urls",
+            sql: r#"
+ALTER TABLE inspirations ADD COLUMN source_url TEXT;
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','28');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 29,
+            description: "focus_session_modes_and_notes",
+            sql: r#"
+ALTER TABLE focus_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'pomodoro';
+ALTER TABLE focus_sessions ADD COLUMN note TEXT NOT NULL DEFAULT '';
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','29');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 30,
+            description: "habit_reminders_and_excused_days",
+            sql: r#"
+ALTER TABLE habits ADD COLUMN reminder_time TEXT;
+CREATE TABLE IF NOT EXISTS habit_exceptions (
+  id TEXT PRIMARY KEY,
+  habit_id TEXT NOT NULL REFERENCES habits(id) ON DELETE CASCADE,
+  exception_date TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'excused' CHECK(kind='excused'),
+  created_at TEXT NOT NULL,
+  UNIQUE(habit_id, exception_date)
+);
+CREATE INDEX IF NOT EXISTS idx_habit_exceptions_date ON habit_exceptions(exception_date);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','30');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 31,
+            description: "ledger_recurring_drafts",
+            sql: r#"
+CREATE TABLE IF NOT EXISTS ledger_recurring (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL CHECK(type IN ('expense','income')),
+  amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+  category_id INTEGER NOT NULL REFERENCES ledger_categories(id),
+  account_id INTEGER NOT NULL REFERENCES ledger_accounts(id),
+  note TEXT NOT NULL DEFAULT '',
+  frequency TEXT NOT NULL CHECK(frequency IN ('weekly','monthly')),
+  anchor_day INTEGER NOT NULL,
+  next_due_date TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ledger_recurring_occurrences (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  recurring_id INTEGER NOT NULL REFERENCES ledger_recurring(id) ON DELETE CASCADE,
+  due_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','skipped')),
+  transaction_id INTEGER REFERENCES ledger_transactions(id) ON DELETE SET NULL,
+  resolved_at TEXT,
+  UNIQUE(recurring_id,due_date)
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_recurring_pending
+  ON ledger_recurring_occurrences(status,due_date);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','31');
+"#,
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -1499,6 +1620,17 @@ fn show_dashboard_strip(app: AppHandle, layer: Option<String>) -> Result<(), Str
     };
     pin_desktop_widget(&app, &window, &layer)?;
     hide_labeled_windows(&app, &["widget-calendar", "widget-today", "widget-memo"])?;
+    Ok(())
+}
+
+#[tauri::command]
+fn show_calendar_widget(app: AppHandle, layer: Option<String>) -> Result<(), String> {
+    let layer = resolve_widget_layer(layer)?;
+    let Some(window) = app.get_webview_window("widget-calendar") else {
+        return Err("日历组件窗口还没创建，请重启应用后再试".into());
+    };
+    pin_desktop_widget(&app, &window, &layer)?;
+    hide_labeled_windows(&app, &["widget-dashboard", "widget-today", "widget-memo"])?;
     Ok(())
 }
 
@@ -1989,6 +2121,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(ReminderScheduler::default()))
+        .manage(database_transaction::TransactionRegistry::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("app-data")
@@ -1996,6 +2129,10 @@ pub fn run() {
                     let app_data_dir = app.path().app_data_dir()?;
                     std::fs::create_dir_all(&app_data_dir)?;
                     apply_pending_database_restore(&app_data_dir)?;
+                    app.manage(FreshDatabase(!app_data_dir.join("app.db").exists()));
+                    if tauri::async_runtime::block_on(credentials::migrate_legacy_ai_key(&app_data_dir, &app.config().identifier)).is_err() {
+                        eprintln!("AI 凭据迁移暂不可用，保留原数据库设置并继续启动");
+                    }
                     create_startup_database_backup(&app_data_dir)?;
                     Ok(())
                 })
@@ -2024,6 +2161,7 @@ pub fn run() {
             show_notification_popup,
             show_desktop_widgets,
             show_dashboard_strip,
+            show_calendar_widget,
             toggle_desktop_widgets,
             apply_desktop_widget_layer,
             show_shortcut_dock,
@@ -2034,7 +2172,14 @@ pub fn run() {
             cancel_native_notification,
             sync_native_notifications,
             database_health,
+            idle::idle_seconds,
             execute_database_batch,
+            database_transaction::begin_database_transaction,
+            database_transaction::database_transaction_execute,
+            database_transaction::database_transaction_select,
+            database_transaction::end_database_transaction,
+            credentials::get_ai_api_key,
+            credentials::set_ai_api_key,
             list_database_backups,
             create_database_backup,
             schedule_database_restore,
@@ -2056,6 +2201,9 @@ pub fn run() {
             update_wallpaper_settings
         ])
         .setup(|app| {
+            if app.state::<FreshDatabase>().0 {
+                apply_fresh_privacy_default(app.handle()).map_err(std::io::Error::other)?;
+            }
             start_wallpaper_scheduler(app.handle().clone());
             let scheduler = Arc::clone(app.state::<Arc<ReminderScheduler>>().inner());
             start_notification_scheduler(app.handle().clone(), scheduler);
@@ -2130,4 +2278,35 @@ pub fn run() {
             );
             show_startup_error(&message);
         });
+}
+
+#[cfg(test)]
+mod migration_upgrade_tests {
+    use super::*;
+
+    #[test]
+    fn released_v1_6_4_schema_upgrades_without_losing_records() {
+        tauri::async_runtime::block_on(async {
+            let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+            for migration in migrations().iter().filter(|item| item.version <= 24) {
+                sqlx::raw_sql(migration.sql).execute(&mut connection).await.unwrap();
+            }
+            sqlx::query("INSERT INTO tasks (id,title,created_at,updated_at) VALUES ('old-task','旧任务','2026-09-01','2026-09-01')")
+                .execute(&mut connection).await.unwrap();
+            sqlx::query("INSERT INTO inspirations (id,content,created_at,updated_at) VALUES ('old-note','旧灵感','2026-09-01','2026-09-01')")
+                .execute(&mut connection).await.unwrap();
+            for migration in migrations().iter().filter(|item| item.version > 24) {
+                sqlx::raw_sql(migration.sql).execute(&mut connection).await.unwrap();
+            }
+            let contract: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='schema_contract'")
+                .fetch_one(&mut connection).await.unwrap();
+            let task: String = sqlx::query_scalar("SELECT title FROM tasks WHERE id='old-task'")
+                .fetch_one(&mut connection).await.unwrap();
+            let note: String = sqlx::query_scalar("SELECT content FROM inspirations WHERE id='old-note'")
+                .fetch_one(&mut connection).await.unwrap();
+            assert_eq!(contract, "31");
+            assert_eq!(task, "旧任务");
+            assert_eq!(note, "旧灵感");
+        });
+    }
 }

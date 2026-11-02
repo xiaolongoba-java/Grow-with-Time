@@ -1,6 +1,6 @@
 import type { BackupPayload, Task, TaskPriority, TaskStatus } from "@/types";
 
-export const BACKUP_PAYLOAD_VERSIONS = [2, 3, 4, 5, 6, 7, 8] as const;
+export const BACKUP_PAYLOAD_VERSIONS = [2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 const LEGACY_KARMA_SETTING_KEYS = [
   "karma",
@@ -45,6 +45,10 @@ const PORTABLE_SETTING_KEYS = new Set([
   "hotkey.open_ledger.accelerator",
   "hotkey.toggle_privacy.enabled",
   "hotkey.toggle_privacy.accelerator",
+  "inspiration.last_collection_id",
+  "focus_work_minutes", "focus_short_break_minutes", "focus_long_break_minutes",
+  "focus_cycles_before_long_break", "focus_auto_start_next",
+  "focus_idle_pause", "focus_idle_minutes", "board_group_by",
 ]);
 
 export function sanitizePortableSettings(
@@ -153,6 +157,15 @@ export function inspectBackupPayload(payload: BackupPayload): BackupIntegrityRep
   const tagIds = collectIds(payload.tags, "标签", errors);
   const projectIds = collectIds(payload.projects, "项目", errors);
   const goalIds = collectIds(payload.goals, "成长目标", errors);
+  const habitIds = collectIds(payload.habits, "习惯", errors);
+  const exceptionKeys = new Set<string>();
+  for (const item of payload.habitExceptions ?? []) {
+    if (!habitIds.has(item.habit_id)) errors.push(`习惯请假 ${item.id} 引用了不存在的习惯`);
+    if (!isYmd(item.exception_date) || !item.exception_date) errors.push(`习惯请假 ${item.id} 日期无效`);
+    const key = `${item.habit_id}\u0000${item.exception_date}`;
+    if (exceptionKeys.has(key)) errors.push(`习惯请假重复：${item.habit_id} ${item.exception_date}`);
+    exceptionKeys.add(key);
+  }
   const notificationKeys = new Set<string>();
   for (const item of payload.notifications ?? []) {
     if (!item.task_id || !item.scheduled_at) continue;
@@ -178,6 +191,13 @@ export function inspectBackupPayload(payload: BackupPayload): BackupIntegrityRep
       const category = categories.find((item) => Number(item.id) === Number(transaction.category_id));
       if (category && String(category.kind) !== String(transaction.type)) errors.push(`账目 ${String(transaction.id)} 的分类与收支类型不一致`);
     }
+  }
+  if ((payload.ledgerRecurring?.length || payload.ledgerRecurringOccurrences?.length) && ledgerKeys.length !== 4) {
+    errors.push("定期交易备份需要同时包含账本分类、账户、交易和预算");
+  }
+  const recurringIds = new Set((payload.ledgerRecurring ?? []).map((item) => Number(item.id)));
+  for (const item of payload.ledgerRecurringOccurrences ?? []) {
+    if (!recurringIds.has(Number(item.recurring_id))) errors.push(`定期交易待确认项 ${String(item.id)} 引用了不存在的规则`);
   }
 
   for (const task of payload.tasks as Task[]) {
@@ -267,6 +287,7 @@ export function sanitizeBackupPayload(payload: BackupPayload): BackupPayload {
     ),
     attachments: (payload.attachments ?? []).filter((item) => taskIds.has(item.task_id)),
     habitChecks: (payload.habitChecks ?? []).filter((item) => habitIds.has(item.habit_id)),
+    habitExceptions: payload.habitExceptions?.filter((item) => habitIds.has(item.habit_id)),
     notifications: payload.notifications?.filter(
       (item) => !item.task_id || taskIds.has(item.task_id),
     ),

@@ -41,6 +41,7 @@ import {
   type HotkeyDraft,
 } from "@/lib/hotkeys";
 import { requestLedgerEntryOpen } from "@/lib/ledgerQuickAdd";
+import { TaskImportDialog } from "@/components/TaskImportDialog";
 
 type DatabaseHealth = {
   healthy: boolean;
@@ -79,6 +80,7 @@ export function SettingsView() {
   const [recordingOriginal, setRecordingOriginal] = useState("");
   const [hotkeyErrors, setHotkeyErrors] = useState<Partial<Record<HotkeyActionId, string>>>({});
   const [notificationPermission, setNotificationPermission] = useState<boolean | null>(null);
+  const [taskImportOpen, setTaskImportOpen] = useState(false);
 
   const refreshDataHealth = async () => {
     setCheckingData(true);
@@ -438,7 +440,7 @@ export function SettingsView() {
       <section className="settings-card" style={{ marginTop: 12 }}>
         <h3>桌面组件</h3>
         <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
-          默认模式决定侧栏「桌面组件」打开哪一种。置底时组件贴在主窗口后面，仍保留玻璃透明感。
+          默认模式决定侧栏「桌面组件」打开哪一种。颜色和透明度在组件右上角的配色按钮调整；拖动窗口边缘可缩放。置底时组件贴在其他窗口后面。
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           <button
@@ -447,7 +449,7 @@ export function SettingsView() {
             style={{ width: "auto" }}
             onClick={() => void updateSettings({ desktopWidgetMode: "dashboard" })}
           >
-            横条仪表盘
+            桌面组件
           </button>
           <button
             type="button"
@@ -486,7 +488,7 @@ export function SettingsView() {
               );
             }}
           >
-            打开仪表盘
+            打开桌面组件
           </button>
           <button
             type="button"
@@ -499,7 +501,20 @@ export function SettingsView() {
           >
             打开经典组件
           </button>
+          <button type="button" className="btn-ghost" onClick={() => {
+            void import("@/lib/desktopWidgets").then(({ openCalendarWidget }) => openCalendarWidget(settings.desktopWidgetLayer));
+          }}>只打开日历</button>
+          <button type="button" className="btn-ghost" onClick={() => {
+            void import("@/lib/desktopWidgets").then(({ openDashboardGrid }) => openDashboardGrid(settings.desktopWidgetLayer));
+          }}>打开四宫格</button>
+          <button type="button" className="btn-ghost" onClick={() => {
+            void import("@tauri-apps/api/event")
+              .then(({ emit }) => emit("widget:expand-edge"))
+              .then(() => setToast("已展开收起的组件"))
+              .catch((error) => setToast(`展开组件失败：${String(error)}`));
+          }}>展开已收起的组件</button>
         </div>
+        <p style={{ color: "var(--text-muted)", fontSize: 12 }}>组件右上角可切换四宫格或横条、手动收起到屏幕侧边；收纳篮目前暂停开放。</p>
       </section>
 
       <section className="settings-card" style={{ marginTop: 12 }}>
@@ -556,6 +571,7 @@ export function SettingsView() {
           <button type="button" className="btn-ghost" onClick={() => void importJson()}>
             导入恢复
           </button>
+          <button type="button" className="btn-ghost" onClick={() => setTaskImportOpen(true)}>从 CSV 导入任务</button>
           <button type="button" className="btn-ghost" onClick={() => void invoke("open_data_directory")}>
             打开数据目录
           </button>
@@ -696,13 +712,13 @@ export function SettingsView() {
         <h3>AI（OpenAI 兼容）</h3>
         <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
           未配置 API Key 时，AI 拆解与智能排期不可用。Base URL 仅支持 HTTPS，或本机
-          HTTP（localhost / 127.0.0.1）。
+          HTTP（localhost / 127.0.0.1）。更换 Base URL 后需重新填写 API Key。
         </p>
         <label className="field-label">Base URL</label>
         <input
           className="field"
           value={ai.baseUrl}
-          onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })}
+          onChange={(e) => setAi({ ...ai, baseUrl: e.target.value, apiKey: "" })}
         />
         <label className="field-label">API Key</label>
         <input
@@ -726,6 +742,7 @@ export function SettingsView() {
           保存 AI 设置
         </button>
       </section>
+      {taskImportOpen ? <TaskImportDialog onClose={() => setTaskImportOpen(false)} /> : null}
     </main>
   );
 }

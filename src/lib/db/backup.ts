@@ -11,7 +11,7 @@ import { nowIso } from "@/lib/dates";
 import { invoke } from "@tauri-apps/api/core";
 import { backupPayloadHas, sanitizeBackupPayload, sanitizePortableSettings, validateBackupPayload } from "@/lib/backup";
 import { sanitizeImportedMemoContent } from "@/lib/richText";
-import { getDb, withTransaction } from "./client";
+import { getDb, withAtomicTransaction, withTransaction } from "./client";
 import { fetchTasks } from "./tasks";
 import {
   fetchAllAttachments,
@@ -34,6 +34,7 @@ import {
   fetchAnniversaries,
   fetchDailyReflections,
   fetchFutureLetters,
+  fetchInspirationCollections,
   fetchInspirations,
 } from "./moments";
 import { fetchTaskTemplates } from "./projects";
@@ -50,19 +51,20 @@ const RETIRED_SETTING_KEYS = new Set([
 
 /* Backup */
 export async function exportBackup(): Promise<BackupPayload> {
-  const db = await getDb();
-  const tasks = await fetchTasks(true);
-  const tags = await fetchTags();
+  return withAtomicTransaction(async (db) => {
+  const tasks = await fetchTasks(true, db);
+  const tags = await fetchTags(db);
   const taskTags = await db.select<{ task_id: string; tag_id: string }[]>(
     "SELECT task_id, tag_id FROM task_tags",
   );
-  const attachments = await fetchAllAttachments();
-  const smartLists = await fetchSmartLists();
-  const habits = await fetchHabits();
-  const habitChecks = await fetchHabitChecks();
-  const memos = await fetchMemos({ archived: "all" });
+  const attachments = await fetchAllAttachments(db);
+  const smartLists = await fetchSmartLists(db);
+  const habits = await fetchHabits(db);
+  const habitChecks = await fetchHabitChecks(db);
+  const habitExceptions = await db.select<Record<string, unknown>[]>("SELECT * FROM habit_exceptions");
+  const memos = await fetchMemos({ archived: "all" }, db);
   const projects = await db.select<Project[]>("SELECT * FROM projects");
-  const taskTemplates = await fetchTaskTemplates();
+  const taskTemplates = await fetchTaskTemplates(db);
   const notifications = await db.select<AppNotification[]>(
     "SELECT * FROM app_notifications",
   );
@@ -74,15 +76,16 @@ export async function exportBackup(): Promise<BackupPayload> {
     "SELECT * FROM day_snapshots",
   );
   const milestones = await db.select<Milestone[]>("SELECT * FROM milestones");
-  const goals = await fetchGoals(true);
-  const goalEntries = await fetchGoalEntries();
-  const goalMilestones = await fetchGoalMilestones();
-  const achievements = await fetchAchievements();
-  const timers = await fetchTimers();
-  const dailyReflections = await fetchDailyReflections();
-  const inspirations = await fetchInspirations(true);
-  const futureLetters = await fetchFutureLetters();
-  const anniversaries = await fetchAnniversaries();
+  const goals = await fetchGoals(true, db);
+  const goalEntries = await fetchGoalEntries(undefined, db);
+  const goalMilestones = await fetchGoalMilestones(undefined, db);
+  const achievements = await fetchAchievements(db);
+  const timers = await fetchTimers(db);
+  const dailyReflections = await fetchDailyReflections(db);
+  const inspirations = await fetchInspirations(true, db);
+  const inspirationCollections = await fetchInspirationCollections(db);
+  const futureLetters = await fetchFutureLetters(db);
+  const anniversaries = await fetchAnniversaries(db);
   const ledgerCategories = await db.select<Record<string, unknown>[]>("SELECT * FROM ledger_categories");
   const ledgerAccounts = await db.select<Record<string, unknown>[]>("SELECT * FROM ledger_accounts");
   const ledgerTransactions = await db.select<Record<string, unknown>[]>("SELECT * FROM ledger_transactions");
@@ -91,10 +94,12 @@ export async function exportBackup(): Promise<BackupPayload> {
   const ledgerTransactionTags = await db.select<Record<string, unknown>[]>(
     "SELECT * FROM ledger_transaction_tags",
   );
-  const settings = sanitizePortableSettings(await getAllSettings());
+  const ledgerRecurring = await db.select<Record<string, unknown>[]>("SELECT * FROM ledger_recurring");
+  const ledgerRecurringOccurrences = await db.select<Record<string, unknown>[]>("SELECT * FROM ledger_recurring_occurrences");
+  const settings = sanitizePortableSettings(await getAllSettings(db));
 
   return {
-    version: 8,
+    version: 9,
     exportedAt: nowIso(),
     tasks,
     tags,
@@ -103,6 +108,7 @@ export async function exportBackup(): Promise<BackupPayload> {
     smartLists,
     habits,
     habitChecks,
+    habitExceptions: habitExceptions as unknown as BackupPayload["habitExceptions"],
     memos,
     projects,
     taskTemplates,
@@ -118,6 +124,7 @@ export async function exportBackup(): Promise<BackupPayload> {
     timers,
     dailyReflections,
     inspirations,
+    inspirationCollections,
     futureLetters,
     anniversaries,
     ledgerCategories,
@@ -126,8 +133,11 @@ export async function exportBackup(): Promise<BackupPayload> {
     ledgerBudgets,
     ledgerTags,
     ledgerTransactionTags,
+    ledgerRecurring,
+    ledgerRecurringOccurrences,
     settings,
   };
+  }, "read");
 }
 
 export async function importBackup(raw: BackupPayload): Promise<void> {
@@ -145,6 +155,8 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
     };
     const restoreLedger = has("ledgerTransactions") && has("ledgerBudgets") && has("ledgerCategories") && has("ledgerAccounts");
     if (restoreLedger) {
+      await db.execute("DELETE FROM ledger_recurring_occurrences");
+      await db.execute("DELETE FROM ledger_recurring");
       await db.execute("DELETE FROM ledger_transaction_tags");
       await db.execute("DELETE FROM ledger_tags");
       await db.execute("DELETE FROM ledger_transactions");
@@ -154,7 +166,10 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
     }
     if (has("anniversaries")) await db.execute("DELETE FROM anniversaries");
     if (has("futureLetters")) await db.execute("DELETE FROM future_letters");
-    if (has("inspirations")) await db.execute("DELETE FROM inspirations");
+    if (has("inspirations") || has("inspirationCollections")) {
+      await db.execute("DELETE FROM inspirations");
+      await db.execute("DELETE FROM inspiration_collections");
+    }
     if (has("dailyReflections")) await db.execute("DELETE FROM daily_reflections");
     if (has("timers")) await db.execute("DELETE FROM timers");
     if (
@@ -177,6 +192,7 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
     if (has("daySnapshots")) await db.execute("DELETE FROM day_snapshots");
     if (has("milestones")) await db.execute("DELETE FROM milestones");
     await db.execute("DELETE FROM habit_checks");
+    await db.execute("DELETE FROM habit_exceptions");
     await db.execute("DELETE FROM habits");
     await db.execute("DELETE FROM attachments");
     await db.execute("DELETE FROM task_tags");
@@ -213,6 +229,14 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
       "INSERT OR IGNORE INTO ledger_transaction_tags(transaction_id,tag_id) VALUES($1,$2)",
       [link.transaction_id, link.tag_id],
     );
+  }
+  for (const item of payload.ledgerRecurring ?? []) {
+    await db.execute(`INSERT INTO ledger_recurring(id,type,amount_cents,category_id,account_id,note,frequency,anchor_day,next_due_date,is_active,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [item.id,item.type,item.amount_cents,item.category_id,item.account_id,item.note,item.frequency,item.anchor_day,item.next_due_date,item.is_active,item.created_at,item.updated_at]);
+  }
+  for (const item of payload.ledgerRecurringOccurrences ?? []) {
+    await db.execute(`INSERT INTO ledger_recurring_occurrences(id,recurring_id,due_date,status,transaction_id,resolved_at)
+      VALUES($1,$2,$3,$4,$5,$6)`, [item.id,item.recurring_id,item.due_date,item.status,item.transaction_id,item.resolved_at]);
   }
 
   for (const task of payload.tasks) {
@@ -260,12 +284,16 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
     // it directly instead of re-parsing a database-only JSON column.
     await db.execute(
       `INSERT INTO task_planning_metadata
-       (task_id, reminder_minutes_json, estimated_minutes)
-       VALUES ($1,$2,$3)
+       (task_id, reminder_minutes_json, estimated_minutes, plan_date, plan_start, plan_end)
+       VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT(task_id) DO UPDATE SET
          reminder_minutes_json=excluded.reminder_minutes_json,
-         estimated_minutes=excluded.estimated_minutes`,
-      [task.id, JSON.stringify(task.reminder_minutes ?? []), task.estimated_minutes ?? null],
+         estimated_minutes=excluded.estimated_minutes,
+         plan_date=excluded.plan_date,
+         plan_start=excluded.plan_start,
+         plan_end=excluded.plan_end`,
+      [task.id, JSON.stringify(task.reminder_minutes ?? []), task.estimated_minutes ?? null,
+        task.plan_date ?? null, task.plan_start ?? null, task.plan_end ?? null],
     );
   }
 
@@ -295,8 +323,8 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
   }
   for (const h of payload.habits) {
     await db.execute(
-      "INSERT INTO habits (id, title, target_per_week, created_at, goal_id, goal_contribution) VALUES ($1,$2,$3,$4,$5,$6)",
-      [h.id, h.title, h.target_per_week, h.created_at, h.goal_id ?? null, h.goal_contribution ?? 1],
+      "INSERT INTO habits (id, title, target_per_week, created_at, goal_id, goal_contribution, reminder_time) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      [h.id, h.title, h.target_per_week, h.created_at, h.goal_id ?? null, h.goal_contribution ?? 1, h.reminder_time ?? null],
     );
   }
   for (const c of payload.habitChecks) {
@@ -304,6 +332,9 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
       "INSERT INTO habit_checks (id, habit_id, check_date) VALUES ($1,$2,$3)",
       [c.id, c.habit_id, c.check_date],
     );
+  }
+  for (const item of payload.habitExceptions ?? []) {
+    await db.execute("INSERT INTO habit_exceptions(id,habit_id,exception_date,kind,created_at) VALUES($1,$2,$3,$4,$5)", [item.id,item.habit_id,item.exception_date,item.kind,item.created_at]);
   }
   for (const m of payload.memos ?? []) {
     await db.execute(
@@ -389,8 +420,8 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
   for (const session of payload.focusSessions ?? []) {
     await db.execute(
       `INSERT INTO focus_sessions
-       (id, task_id, started_at, ended_at, duration_sec, interruption_reason, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+       (id, task_id, started_at, ended_at, duration_sec, interruption_reason, mode, note, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
         session.id,
         session.task_id,
@@ -398,6 +429,8 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
         session.ended_at,
         session.duration_sec,
         session.interruption_reason,
+        session.mode ?? "pomodoro",
+        session.note ?? "",
         session.created_at,
       ],
     );
@@ -498,11 +531,18 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
       [item.id,item.reflection_date,item.harvest,item.highlight,item.mood,item.tomorrow_note,item.auto_summary,item.created_at,item.updated_at],
     );
   }
+  for (const item of payload.inspirationCollections ?? []) {
+    await db.execute(
+      `INSERT INTO inspiration_collections (id,name,last_used_at,created_at,updated_at)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [item.id, item.name, item.last_used_at, item.created_at, item.updated_at],
+    );
+  }
   for (const item of payload.inspirations ?? []) {
     await db.execute(
-      `INSERT INTO inspirations (id,content,tags_json,destination,status,created_at,updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [item.id,item.content,item.tags_json,item.destination,item.status,item.created_at,item.updated_at],
+      `INSERT INTO inspirations (id,content,tags_json,destination,status,collection_id,source_url,created_at,updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [item.id,item.content,item.tags_json,item.destination,item.status,item.collection_id ?? null,item.source_url ?? null,item.created_at,item.updated_at],
     );
   }
   for (const item of payload.futureLetters ?? []) {

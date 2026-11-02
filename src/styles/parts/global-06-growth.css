@@ -157,6 +157,11 @@ button.heat-cell:hover { transform: scale(1.35); outline: 2px solid var(--accent
   flex-direction: column;
   padding: 2px 15px 15px;
 }
+.is-edge-collapsed > :not(.widget-edge-tab) { visibility: hidden; }
+.widget-edge-tab { position: absolute; z-index: 100; top: 0; bottom: 0; width: 38px; border: 1px solid rgba(255,255,255,.3); border-radius: 12px; color: #fff; background: rgba(35,63,99,.96); cursor: pointer; font-size: 22px; }
+.widget-edge-tab.is-left { right: 0; border-radius: 12px 0 0 12px; transform: rotate(180deg); }
+.widget-edge-tab.is-right { left: 0; border-radius: 0 12px 12px 0; }
+.widget-edge-tab:focus-visible { outline: 2px solid #9fd0ff; outline-offset: -3px; }
 
 .widget-calendar-toolbar {
   display: grid;
@@ -175,6 +180,9 @@ button.heat-cell:hover { transform: scale(1.35); outline: 2px solid var(--accent
 .widget-calendar-toolbar strong {
   font-size: 14px;
 }
+.widget-calendar-view-switch { display: flex; gap: 4px; justify-content: center; margin-bottom: 4px; }
+.widget-calendar-view-switch button { min-width: 34px; padding: 3px 9px; border: 1px solid rgba(255,255,255,.12); border-radius: 7px; color: inherit; background: transparent; cursor: pointer; }
+.widget-calendar-view-switch button.is-active { background: rgba(111,157,245,.28); border-color: rgba(111,157,245,.55); }
 
 .widget-calendar-weekdays,
 .widget-calendar-grid {
@@ -190,14 +198,14 @@ button.heat-cell:hover { transform: scale(1.35); outline: 2px solid var(--accent
 }
 
 .widget-calendar-grid {
-  flex: 1;
+  flex: 0 0 auto;
   min-height: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   border-left: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .widget-calendar-day {
-  min-height: 37px;
+  min-height: 28px;
   padding: 5px 4px;
   border-right: 1px solid rgba(255, 255, 255, 0.08);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -205,6 +213,12 @@ button.heat-cell:hover { transform: scale(1.35); outline: 2px solid var(--accent
   font-size: 11px;
   cursor: pointer;
 }
+.widget-calendar-grid.is-week .widget-calendar-day { min-height: 56px; }
+.widget-calendar-day.is-selected { background: rgba(111,157,245,.18); outline: 1px solid rgba(111,157,245,.62); outline-offset: -1px; }
+.widget-calendar-events { flex: 1; min-height: 54px; display: flex; flex-direction: column; gap: 3px; overflow: auto; margin-top: 7px; }
+.widget-calendar-events strong { font-size: 11px; color: rgba(220,231,247,.75); }
+.widget-calendar-events button { flex: 0 0 auto; padding: 5px 7px; border: 0; border-radius: 6px; overflow: hidden; color: inherit; background: rgba(255,255,255,.06); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.widget-calendar-events span { color: rgba(220,231,247,.55); font-size: 11px; }
 
 .widget-calendar-day.is-outside {
   color: rgba(196, 208, 226, 0.25);

@@ -14,12 +14,10 @@ import type {
 import { open } from "@tauri-apps/plugin-dialog";
 import { TimeRangeFields, defaultTimeRange } from "@/components/TimePicker";
 import { PomodoroPanel } from "@/components/PomodoroPanel";
-import { parseReminderMinutes } from "@/lib/planning";
+import { parseReminderMinutes, taskTimeBlock } from "@/lib/planning";
 import { fetchGoals, fetchTaskEvents } from "@/lib/db";
 import {
-  ensureEndAfterStart,
   formatTimeRange,
-  nowTimeString,
   todayDateString,
 } from "@/lib/dates";
 
@@ -92,8 +90,10 @@ export function DetailDrawer() {
   const [notes, setNotes] = useState("");
   const [priority, setPriority] = useState<TaskPriority>(3);
   const [dueDate, setDueDate] = useState("");
-  const [dueTime, setDueTime] = useState("");
-  const [endTime, setEndTime] = useState("");
+  const [planDate, setPlanDate] = useState("");
+  const [planStart, setPlanStart] = useState("");
+  const [planEnd, setPlanEnd] = useState("");
+  const [removeLegacyBlock, setRemoveLegacyBlock] = useState(false);
   const [remind, setRemind] = useState("");
   const [estimatedMinutes, setEstimatedMinutes] = useState("");
   const [status, setStatus] = useState<TaskStatus>("pending");
@@ -141,13 +141,12 @@ export function DetailDrawer() {
     setDescription(task.description);
     setNotes(task.notes);
     setPriority(task.priority);
-    const range = defaultTimeRange();
+    const block = taskTimeBlock(task);
     setDueDate(task.due_date ?? "");
-    setDueTime(task.due_time ?? range.start);
-    setEndTime(
-      task.end_time ??
-        ensureEndAfterStart(task.due_time ?? range.start, null),
-    );
+    setPlanDate(block?.date ?? "");
+    setPlanStart(block?.start ?? "");
+    setPlanEnd(block?.end ?? "");
+    setRemoveLegacyBlock(false);
     setRemind(task.reminder_minutes.join(", "));
     setEstimatedMinutes(
       task.estimated_minutes != null ? String(task.estimated_minutes) : "",
@@ -198,8 +197,10 @@ export function DetailDrawer() {
   const persist = async () => {
     if (!task || saving) return false;
     const nextTitle = title.trim() || "新任务";
-    const start = dueTime || nowTimeString();
-    const end = ensureEndAfterStart(start, endTime);
+    if (planDate && (!planStart || !planEnd)) {
+      setToast("请设置完整的计划时间段");
+      return false;
+    }
     setSaving(true);
     try {
       await saveTask(task.id, {
@@ -208,8 +209,10 @@ export function DetailDrawer() {
         notes,
         priority,
         due_date: dueDate || null,
-        due_time: start,
-        end_time: end,
+        plan_date: planDate || null,
+        plan_start: planDate ? planStart : null,
+        plan_end: planDate ? planEnd : null,
+        ...(removeLegacyBlock ? { due_time: null, end_time: null } : {}),
         remind_minutes: remind
           ? Number(remind.split(",")[0].trim()) || null
           : null,
@@ -243,7 +246,8 @@ export function DetailDrawer() {
   const progress = subtaskProgress(tasks, task.id);
   const selectedTags = tagMap[task.id] ?? [];
   const taskTags = tags.filter((t) => selectedTags.includes(t.id));
-  const timeText = formatTimeRange(task.due_time, task.end_time);
+  const block = taskTimeBlock(task);
+  const timeText = block ? formatTimeRange(block.start, block.end) : "";
   const estimateSamples = tasks.filter(
     (candidate) =>
       candidate.id !== task.id &&
@@ -347,11 +351,15 @@ export function DetailDrawer() {
 
           <div className="detail-meta-grid">
             <div className="detail-meta">
-              <span className="field-label">日期</span>
+              <span className="field-label">截止日期</span>
               <strong>{task.due_date ?? "未设置"}</strong>
             </div>
             <div className="detail-meta">
-              <span className="field-label">时间</span>
+              <span className="field-label">计划日期</span>
+              <strong>{block?.date ?? "未安排"}</strong>
+            </div>
+            <div className="detail-meta">
+              <span className="field-label">计划时间</span>
               <strong>{timeText || "未设置"}</strong>
             </div>
             <div className="detail-meta">
@@ -596,12 +604,24 @@ export function DetailDrawer() {
               onChange={(e) => setDueDate(e.target.value)}
             />
           </div>
-          <TimeRangeFields
-            start={dueTime}
-            end={endTime}
-            onStartChange={setDueTime}
-            onEndChange={setEndTime}
-          />
+          <div className="detail-plan-field">
+            <label className="field-label">计划日期与时间块</label>
+            <input className="field" type="date" value={planDate} onChange={(event) => {
+              setPlanDate(event.target.value);
+              if (event.target.value && !planStart) {
+                const range = defaultTimeRange();
+                setPlanStart(range.start);
+                setPlanEnd(range.end);
+              }
+            }} />
+            {planDate ? <>
+              <TimeRangeFields start={planStart} end={planEnd}
+                onStartChange={setPlanStart} onEndChange={setPlanEnd} />
+              <button type="button" className="btn-ghost" onClick={() => {
+                setPlanDate(""); setPlanStart(""); setPlanEnd(""); setRemoveLegacyBlock(true); setDirty(true);
+              }}>移除时间块</button>
+            </> : null}
+          </div>
           <div
             style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}
           >

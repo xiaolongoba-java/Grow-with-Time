@@ -6,11 +6,11 @@ import type {
 } from "@/types";
 import { createId, nowIso, todayDateString } from "@/lib/dates";
 import { goalAcceptsSource, localDateKey, localWeekStartKey, normalizeGoalContribution } from "@/lib/growth";
-import { getDb } from "./client";
+import { getDb, type DatabaseClient } from "./client";
 
 /* Growth goals, contributions, milestones and achievements */
-export async function fetchGoals(includeArchived = false): Promise<Goal[]> {
-  const db = await getDb();
+export async function fetchGoals(includeArchived = false, client?: DatabaseClient): Promise<Goal[]> {
+  const db = client ?? await getDb();
   return db.select<Goal[]>(
     `SELECT * FROM goals ${includeArchived ? "" : "WHERE status != 'archived'"}
      ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
@@ -93,8 +93,8 @@ export async function updateGoal(
   );
 }
 
-export async function fetchGoalEntries(goalId?: string): Promise<GoalEntry[]> {
-  const db = await getDb();
+export async function fetchGoalEntries(goalId?: string, client?: DatabaseClient): Promise<GoalEntry[]> {
+  const db = client ?? await getDb();
   return goalId
     ? db.select<GoalEntry[]>(
         "SELECT * FROM goal_entries WHERE goal_id=$1 ORDER BY entry_date DESC, created_at DESC",
@@ -105,8 +105,8 @@ export async function fetchGoalEntries(goalId?: string): Promise<GoalEntry[]> {
       );
 }
 
-export async function refreshGoalProgress(goalId: string): Promise<void> {
-  const db = await getDb();
+export async function refreshGoalProgress(goalId: string, client?: DatabaseClient): Promise<void> {
+  const db = client ?? await getDb();
   const goalRows = await db.select<Goal[]>("SELECT * FROM goals WHERE id=$1", [goalId]);
   if (!goalRows[0]) return;
   const goal = goalRows[0];
@@ -196,7 +196,7 @@ export async function refreshGoalProgress(goalId: string): Promise<void> {
       achieved_at: localDateKey(new Date(stamp)),
       source_type: "milestone",
       source_id: milestone.id,
-    });
+    }, db);
   }
   if (reached) {
     await createAchievement({
@@ -206,7 +206,7 @@ export async function refreshGoalProgress(goalId: string): Promise<void> {
       achieved_at: todayDateString(),
       source_type: "goal",
       source_id: goalId,
-    });
+    }, db);
   } else {
     await db.execute(
       "DELETE FROM achievements WHERE source_type='goal' AND source_id=$1",
@@ -226,8 +226,9 @@ export async function refreshAllGoalProgress(): Promise<void> {
 export async function addGoalEntry(
   input: Pick<GoalEntry, "goal_id" | "entry_date" | "value" | "source_type"> &
     Partial<Pick<GoalEntry, "source_id" | "note">>,
+  client?: DatabaseClient,
 ): Promise<boolean> {
-  const db = await getDb();
+  const db = client ?? await getDb();
   const goals = await db.select<Goal[]>("SELECT * FROM goals WHERE id=$1 LIMIT 1", [input.goal_id]);
   const goal = goals[0];
   if (!goal || !goalAcceptsSource(goal, input.source_type)) return false;
@@ -241,17 +242,17 @@ export async function addGoalEntry(
       input.source_type, input.source_id ?? null, input.note?.trim() ?? "", nowIso(),
     ],
   );
-  await refreshGoalProgress(input.goal_id);
+  await refreshGoalProgress(input.goal_id, db);
   return result.rowsAffected > 0;
 }
 
-export async function refreshProjectGoals(projectId: string): Promise<void> {
-  const db = await getDb();
+export async function refreshProjectGoals(projectId: string, client?: DatabaseClient): Promise<void> {
+  const db = client ?? await getDb();
   const goals = await db.select<{ id: string }[]>(
     "SELECT id FROM goals WHERE goal_type='project' AND project_id=$1",
     [projectId],
   );
-  for (const goal of goals) await refreshGoalProgress(goal.id);
+  for (const goal of goals) await refreshGoalProgress(goal.id, db);
 }
 
 export async function reconcileGoalEntries(goalId: string): Promise<number> {
@@ -272,17 +273,18 @@ export async function removeGoalEntryBySource(
   goalId: string,
   sourceType: GoalEntry["source_type"],
   sourceId: string,
+  client?: DatabaseClient,
 ): Promise<void> {
-  const db = await getDb();
+  const db = client ?? await getDb();
   await db.execute(
     "DELETE FROM goal_entries WHERE goal_id=$1 AND source_type=$2 AND source_id=$3",
     [goalId, sourceType, sourceId],
   );
-  await refreshGoalProgress(goalId);
+  await refreshGoalProgress(goalId, db);
 }
 
-export async function fetchGoalMilestones(goalId?: string): Promise<GoalMilestone[]> {
-  const db = await getDb();
+export async function fetchGoalMilestones(goalId?: string, client?: DatabaseClient): Promise<GoalMilestone[]> {
+  const db = client ?? await getDb();
   return goalId
     ? db.select<GoalMilestone[]>(
         "SELECT * FROM goal_milestones WHERE goal_id=$1 ORDER BY sort_order,target_value",
@@ -307,8 +309,8 @@ export async function createGoalMilestone(
   await refreshGoalProgress(goalId);
 }
 
-export async function fetchAchievements(): Promise<Achievement[]> {
-  const db = await getDb();
+export async function fetchAchievements(client?: DatabaseClient): Promise<Achievement[]> {
+  const db = client ?? await getDb();
   return db.select<Achievement[]>(
     "SELECT * FROM achievements ORDER BY pinned DESC, achieved_at DESC, created_at DESC",
   );
@@ -317,8 +319,9 @@ export async function fetchAchievements(): Promise<Achievement[]> {
 export async function createAchievement(
   input: Pick<Achievement, "title" | "achieved_at" | "source_type"> &
     Partial<Omit<Achievement, "id" | "title" | "achieved_at" | "source_type" | "created_at">>,
+  client?: DatabaseClient,
 ): Promise<void> {
-  const db = await getDb();
+  const db = client ?? await getDb();
   await db.execute(
     `INSERT OR IGNORE INTO achievements
      (id,goal_id,title,description,achieved_at,image_path,source_type,source_id,pinned,created_at)

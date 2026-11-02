@@ -1,11 +1,15 @@
 import Database from "@tauri-apps/plugin-sql";
+import { invoke } from "@tauri-apps/api/core";
 import type { Task } from "@/types";
 import { DB_URL } from "@/lib/dates";
 
 let dbPromise: Promise<Database> | null = null;
 export const TASK_SELECT = `SELECT tasks.*,
   task_planning_metadata.reminder_minutes_json AS reminder_minutes_json,
-  task_planning_metadata.estimated_minutes AS estimated_minutes
+  task_planning_metadata.estimated_minutes AS estimated_minutes,
+  task_planning_metadata.plan_date AS plan_date,
+  task_planning_metadata.plan_start AS plan_start,
+  task_planning_metadata.plan_end AS plan_end
   FROM tasks LEFT JOIN task_planning_metadata
     ON task_planning_metadata.task_id = tasks.id`;
 
@@ -83,6 +87,22 @@ export async function getDb(): Promise<Database> {
         )`);
       } catch {
         /* ignore */
+      }
+      try {
+        await db.execute(`CREATE TABLE IF NOT EXISTS inspiration_collections (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          last_used_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`);
+      } catch {
+        /* ignore */
+      }
+      try {
+        await db.execute("ALTER TABLE inspirations ADD COLUMN collection_id TEXT");
+      } catch {
+        /* already exists */
       }
       try {
         await db.execute(`CREATE TABLE IF NOT EXISTS timers (
@@ -179,6 +199,31 @@ export function withTransaction<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+export type DatabaseClient = Pick<Database, "select" | "execute">;
+
+/** Run related reads and writes on one SQLite connection with rollback on failure. */
+export function withAtomicTransaction<T>(fn: (db: DatabaseClient) => Promise<T>, mode: "read" | "write" = "write"): Promise<T> {
+  return withTransaction(async () => {
+    const id = await invoke<string>("begin_database_transaction", { readOnly: mode === "read" });
+    const db: DatabaseClient = {
+      select: <Rows>(sql: string, params: unknown[] = []) =>
+        invoke<Rows>("database_transaction_select", { id, sql, params }),
+      execute: (sql: string, params: unknown[] = []) =>
+        invoke<{ rowsAffected: number; lastInsertId: number }>(
+          "database_transaction_execute", { id, sql, params },
+        ),
+    };
+    try {
+      const value = await fn(db);
+      await invoke("end_database_transaction", { id, commit: true });
+      return value;
+    } catch (error) {
+      await invoke("end_database_transaction", { id, commit: false }).catch(() => undefined);
+      throw error;
+    }
+  });
+}
+
 export function mapTask(row: Task): Task {
   const raw = (row as Task & { reminder_minutes_json?: string | null })
     .reminder_minutes_json;
@@ -201,6 +246,9 @@ export function mapTask(row: Task): Task {
     end_time: row.end_time ?? null,
     reminder_minutes: reminders,
     estimated_minutes: row.estimated_minutes ?? null,
+    plan_date: row.plan_date ?? null,
+    plan_start: row.plan_start ?? null,
+    plan_end: row.plan_end ?? null,
     project_id: row.project_id ?? null,
     my_day_date: row.my_day_date ?? null,
     blocked_by_id: row.blocked_by_id ?? null,
@@ -215,16 +263,20 @@ export function mapTask(row: Task): Task {
   };
 }
 
-export async function saveTaskPlanningMetadata(task: Task): Promise<void> {
-  const db = await getDb();
+export async function saveTaskPlanningMetadata(task: Task, client?: DatabaseClient): Promise<void> {
+  const db = client ?? await getDb();
   await db.execute(
     `INSERT INTO task_planning_metadata
-     (task_id, reminder_minutes_json, estimated_minutes)
-     VALUES ($1,$2,$3)
+     (task_id, reminder_minutes_json, estimated_minutes, plan_date, plan_start, plan_end)
+     VALUES ($1,$2,$3,$4,$5,$6)
      ON CONFLICT(task_id) DO UPDATE SET
        reminder_minutes_json=excluded.reminder_minutes_json,
-       estimated_minutes=excluded.estimated_minutes`,
-    [task.id, JSON.stringify(task.reminder_minutes ?? []), task.estimated_minutes ?? null],
+       estimated_minutes=excluded.estimated_minutes,
+       plan_date=excluded.plan_date,
+       plan_start=excluded.plan_start,
+       plan_end=excluded.plan_end`,
+    [task.id, JSON.stringify(task.reminder_minutes ?? []), task.estimated_minutes ?? null,
+      task.plan_date ?? null, task.plan_start ?? null, task.plan_end ?? null],
   );
 }
 

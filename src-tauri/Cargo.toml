@@ -1,6 +1,6 @@
 [package]
 name = "minimal-todo"
-version = "1.6.5"
+version = "1.7.0"
 description = "日进·拾光 (Grow with Time) desktop app"
 authors = ["you"]
 edition = "2021"
@@ -25,6 +25,8 @@ tauri-plugin-http = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["time"] }
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
@@ -37,6 +39,8 @@ windows = { version = "0.61", features = [
   "Win32_UI_Shell",
   "Win32_UI_Controls",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_SystemInformation",
   "Win32_System_Registry",
 ] }
 

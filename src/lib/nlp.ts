@@ -81,7 +81,7 @@ export function parseNaturalInput(input: string): NlpResult {
     text = text.replace(/下周[一二三四五六日天]?/g, " ").trim();
   }
 
-  if (!draft.due_date) {
+  if (!draft.due_date && draft.due_time) {
     draft.due_date = todayDateString();
   }
 

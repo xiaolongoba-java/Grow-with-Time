@@ -29,6 +29,8 @@ import { PageCloseButton } from "@/components/PageCloseButton";
 import { useAppStore } from "@/store/app";
 import { bindVisibleDataRefresh, emitDataChanged } from "@/lib/widgetRefresh";
 import { subscribeLedgerEntryOpen } from "@/lib/ledgerQuickAdd";
+import { LedgerHistoryPanel } from "@/components/LedgerHistoryPanel";
+import { LedgerRecurringPanel } from "@/components/LedgerRecurringPanel";
 
 const ICONS: Record<string, string> = {
   food: "餐", car: "行", bag: "购", home: "住", play: "娱", medical: "医",
@@ -269,6 +271,16 @@ export function LedgerView({ mode = "ledger" }: { mode?: "ledger" | "budget" }) 
             <article className="ledger-card"><div className="ledger-card-title"><div><h3>支出去向</h3><p>本月分类构成</p></div></div><div className="ledger-donut-wrap"><div className="ledger-donut" style={{ background: composition }}><span>{maskAmounts ? "••••" : `${summary.length} 类`}</span></div><div className="ledger-legend">{summary.slice(0, 6).map((item) => <div key={item.category_id}><i style={{ background: item.color }} /><span>{item.name}</span><strong>{expense ? Math.round(item.amount_cents / expense * 100) : 0}%</strong></div>)}{!summary.length && <p>记下第一笔支出后，这里会出现清晰的构成。</p>}</div></div></article>
             <article className="ledger-card"><div className="ledger-card-title"><div><h3>六个月流向</h3><p>收入与支出的变化</p></div><div className="ledger-chart-key"><span>收入</span><span>支出</span></div></div><div className="ledger-bars">{trend.map((item) => <div className="ledger-bar-group" key={item.month}><div><i className="income" style={{ height: `${Math.max(3, item.income_cents / chartMax * 100)}%` }} /><i className="expense" style={{ height: `${Math.max(3, item.expense_cents / chartMax * 100)}%` }} /></div><small>{Number(item.month.slice(5))}月</small></div>)}{!trend.length && <p>还没有趋势数据。</p>}</div></article>
           </section>
+
+          <LedgerHistoryPanel
+            categories={categories}
+            accounts={accounts}
+            maskAmounts={maskAmounts}
+            onEdit={openDrawer}
+            onChanged={load}
+          />
+
+          <LedgerRecurringPanel categories={categories} accounts={accounts} hidden={maskAmounts} onChanged={load} />
 
           <section className="ledger-card ledger-list-card"><div className="ledger-card-title"><div><h3>明细</h3><p>{monthLabel(month)} · {visibleTransactions.length} 笔</p></div></div>
             {ledgerTags.length || transactions.length ? <div className="tag-filter-bar" role="group" aria-label="按标签筛选账单"><span>标签</span><button type="button" className={tagFilter == null ? "is-active" : ""} onClick={() => setTagFilter(null)}>全部</button>{ledgerTags.map((tag) => <button key={tag.id} type="button" className={tagFilter === tag.id ? "is-active" : ""} style={{ ["--tag-color" as string]: tag.color }} onClick={() => setTagFilter(tag.id)}>{tag.name}</button>)}</div> : null}

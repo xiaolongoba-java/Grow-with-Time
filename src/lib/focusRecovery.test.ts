@@ -9,10 +9,22 @@ const session = (startedAt: string): FocusSession => ({
   ended_at: null,
   duration_sec: 0,
   interruption_reason: null,
+  mode: "pomodoro",
+  note: "",
   created_at: startedAt,
 });
 
 describe("interpretOpenFocus", () => {
+  it("settles interrupted Flowtime at the last heartbeat without offering a planned-duration settlement", () => {
+    const startedAt = "2026-08-13T10:00:00.000Z";
+    const now = Date.parse("2026-08-13T12:00:00.000Z");
+    const result = interpretOpenFocus({ ...session(startedAt), mode: "flowtime" }, {
+      sessionId: "sess-1", taskId: "task-1", endsAt: now + 10 * 60 * 60 * 1000,
+      plannedSec: 12 * 60 * 60, lastHeartbeatAt: Date.parse("2026-08-13T10:30:00.000Z"), mode: "flowtime",
+    }, now);
+    expect(result.canContinue).toBe(false);
+    expect(result.plannedSettleAt).toBe(Date.parse("2026-08-13T10:30:00.000Z"));
+  });
   it("continues when persisted endsAt is still in the future", () => {
     const now = Date.parse("2026-08-13T10:00:00");
     const result = interpretOpenFocus(

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { emitTo } from "@tauri-apps/api/event";
 import type { DesktopWidgetLayer, DesktopWidgetMode } from "@/types";
 import { errorMessage } from "@/lib/errors";
 import { useAppStore } from "@/store/app";
@@ -13,13 +14,33 @@ export async function openDesktopWidgets(
       await invoke("show_desktop_widgets", { layer });
     } else {
       await invoke("show_dashboard_strip", { layer });
+      await emitTo("widget-dashboard", "widget:layout", "strip");
     }
     useAppStore.getState().setToast(
-      mode === "classic" ? "已打开经典桌面组件" : "已打开桌面仪表盘",
+      mode === "classic" ? "已打开经典桌面组件" : "已打开桌面组件",
     );
   } catch (error) {
     useAppStore.getState().setToast(`桌面组件打开失败：${errorMessage(error, "未知错误")}`);
     throw error;
+  }
+}
+
+export async function openCalendarWidget(layer: DesktopWidgetLayer = "bottom"): Promise<void> {
+  try {
+    await invoke("show_calendar_widget", { layer });
+    useAppStore.getState().setToast("已打开独立日历");
+  } catch (error) {
+    useAppStore.getState().setToast(`日历组件打开失败：${errorMessage(error, "未知错误")}`);
+  }
+}
+
+export async function openDashboardGrid(layer: DesktopWidgetLayer = "bottom"): Promise<void> {
+  try {
+    await invoke("show_dashboard_strip", { layer });
+    await emitTo("widget-dashboard", "widget:layout", "grid");
+    useAppStore.getState().setToast("已打开四宫格");
+  } catch (error) {
+    useAppStore.getState().setToast(`四宫格打开失败：${errorMessage(error, "未知错误")}`);
   }
 }
 

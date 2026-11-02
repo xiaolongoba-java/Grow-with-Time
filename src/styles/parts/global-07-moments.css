@@ -29,6 +29,7 @@
 .inspiration-shell header span { color: var(--accent); font-weight: 800; }
 .inspiration-shell header small,.inspiration-shell footer span { color: var(--text-muted); }
 .inspiration-shell textarea { width: 100%; height: 112px; margin: 14px 0 10px; border: 0; outline: 0; resize: none; color: var(--text-primary); background: transparent; font: 16px/1.6 var(--font-body); }
+.inspiration-shell .idea-box-bar { margin: 0 0 12px; }
 .inspiration-shell button { border: 0; border-radius: 11px; padding: 8px 18px; color: #fff; background: var(--accent); cursor: pointer; }
 @media (max-width: 900px) { .moments-grid { grid-template-columns: 1fr; } }
 

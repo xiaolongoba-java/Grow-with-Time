@@ -303,6 +303,8 @@
 :root[data-theme="glass"] .ideas-day h3,
 :root[data-theme="glass"] .ideas-spark time,
 :root[data-theme="glass"] .ideas-spark span,
+:root[data-theme="glass"] .idea-box-bar > span,
+:root[data-theme="glass"] .ideas-slip-box,
 :root[data-theme="glass"] .ideas-tabs button,
 :root[data-theme="glass"] .ideas-tabs em,
 :root[data-theme="glass"] .ideas-capture-actions span,
@@ -363,6 +365,20 @@
 
 :root[data-theme="glass"] .ideas-tabs {
   border-bottom-color: rgba(255, 255, 255, 0.16);
+}
+
+:root[data-theme="glass"] .idea-box-bar button,
+:root[data-theme="glass"] .idea-box-new input,
+:root[data-theme="glass"] .ideas-slip-box select {
+  color: #e8eef8;
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="glass"] .idea-box-bar button.is-active {
+  color: #ffe4c4;
+  border-color: rgba(255, 196, 138, 0.45);
+  background: rgba(255, 196, 138, 0.12);
 }
 
 :root[data-theme="glass"] .ideas-slip {

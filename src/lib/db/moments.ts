@@ -3,15 +3,19 @@ import type {
   DailyReflection,
   FutureLetter,
   Inspiration,
+  InspirationCollection,
 } from "@/types";
 import { normalizeAnniversaryRow } from "@/lib/anniversaries";
-import { extractMomentTags } from "@/lib/moments";
+import { extractCollectionMention, extractMomentTags, normalizeCollectionName } from "@/lib/moments";
 import { createId, nowIso } from "@/lib/dates";
-import { getDb } from "./client";
+import { getDb, type DatabaseClient } from "./client";
+import { getSetting, setSetting } from "./settings";
+
+export const LAST_INSPIRATION_COLLECTION_KEY = "inspiration.last_collection_id";
 
 /* 拾光：每日日志、灵感与未来信件 */
-export async function fetchDailyReflections(): Promise<DailyReflection[]> {
-  const db = await getDb();
+export async function fetchDailyReflections(client?: DatabaseClient): Promise<DailyReflection[]> {
+  const db = client ?? await getDb();
   return db.select<DailyReflection[]>(
     "SELECT * FROM daily_reflections ORDER BY reflection_date DESC",
   );
@@ -68,30 +72,103 @@ export async function saveDayCloseReflection(
   );
 }
 
-export async function fetchInspirations(includeArchived = false): Promise<Inspiration[]> {
+export async function fetchInspirationCollections(client?: DatabaseClient): Promise<InspirationCollection[]> {
+  const db = client ?? await getDb();
+  return db.select<InspirationCollection[]>(
+    "SELECT * FROM inspiration_collections ORDER BY last_used_at DESC, name ASC, id ASC",
+  );
+}
+
+export async function fetchLastInspirationCollectionId(): Promise<string | null> {
+  const value = (await getSetting(LAST_INSPIRATION_COLLECTION_KEY))?.trim();
+  return value || null;
+}
+
+async function touchInspirationCollection(id: string, stamp: string) {
   const db = await getDb();
-  return db.select<Inspiration[]>(
+  await db.execute(
+    "UPDATE inspiration_collections SET last_used_at=$1, updated_at=$1 WHERE id=$2",
+    [stamp, id],
+  );
+  await setSetting(LAST_INSPIRATION_COLLECTION_KEY, id);
+}
+
+export async function ensureInspirationCollection(name: string): Promise<InspirationCollection> {
+  const value = normalizeCollectionName(name);
+  if (!value) throw new Error("匣名需为 1–24 个字");
+  const db = await getDb();
+  const stamp = nowIso();
+  const existing = await db.select<InspirationCollection[]>(
+    "SELECT * FROM inspiration_collections WHERE name=$1 LIMIT 1",
+    [value],
+  );
+  if (existing[0]) {
+    await touchInspirationCollection(existing[0].id, stamp);
+    return { ...existing[0], last_used_at: stamp, updated_at: stamp };
+  }
+  const item: InspirationCollection = {
+    id: createId(),
+    name: value,
+    last_used_at: stamp,
+    created_at: stamp,
+    updated_at: stamp,
+  };
+  await db.execute(
+    `INSERT INTO inspiration_collections (id,name,last_used_at,created_at,updated_at)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [item.id, item.name, item.last_used_at, item.created_at, item.updated_at],
+  );
+  await setSetting(LAST_INSPIRATION_COLLECTION_KEY, item.id);
+  return item;
+}
+
+export async function setInspirationCollection(
+  inspirationId: string,
+  collectionId: string | null,
+): Promise<void> {
+  const db = await getDb();
+  const stamp = nowIso();
+  await db.execute(
+    "UPDATE inspirations SET collection_id=$1, updated_at=$2 WHERE id=$3",
+    [collectionId, stamp, inspirationId],
+  );
+  if (collectionId) await touchInspirationCollection(collectionId, stamp);
+}
+
+export async function fetchInspirations(includeArchived = false, client?: DatabaseClient): Promise<Inspiration[]> {
+  const db = client ?? await getDb();
+  const rows = await db.select<(Inspiration & { collection_id?: string | null })[]>(
     `SELECT * FROM inspirations ${includeArchived ? "" : "WHERE status != 'archived'"}
      ORDER BY created_at DESC`,
   );
+  return rows.map((row) => ({ ...row, collection_id: row.collection_id ?? null, source_url: row.source_url ?? null }));
 }
 
 export async function createInspiration(
   content: string,
   destination: Inspiration["destination"] = "inbox",
+  collectionId?: string | null,
+  sourceUrl?: string | null,
 ): Promise<Inspiration> {
   const db = await getDb();
   const stamp = nowIso();
   const tags = extractMomentTags(content);
+  const mention = extractCollectionMention(content);
+  const source = (sourceUrl?.trim() || content.match(/https?:\/\/[^\s<>"']+/)?.[0] || "").trim();
+  const validSource = /^https?:\/\//i.test(source) ? source : null;
+  let resolved = collectionId ?? null;
+  if (mention) resolved = (await ensureInspirationCollection(mention)).id;
+  else if (resolved) await touchInspirationCollection(resolved, stamp);
+  else if (collectionId === null) await setSetting(LAST_INSPIRATION_COLLECTION_KEY, "");
   const item: Inspiration = {
     id: createId(), content: content.trim(), tags_json: JSON.stringify(tags),
-    destination, status: "inbox", created_at: stamp, updated_at: stamp,
+    destination, status: "inbox", collection_id: resolved, source_url: validSource, created_at: stamp, updated_at: stamp,
   };
   await db.execute(
     `INSERT INTO inspirations
-     (id,content,tags_json,destination,status,created_at,updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [item.id,item.content,item.tags_json,item.destination,item.status,item.created_at,item.updated_at],
+     (id,content,tags_json,destination,status,collection_id,source_url,created_at,updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [item.id,item.content,item.tags_json,item.destination,item.status,item.collection_id,item.source_url,item.created_at,item.updated_at],
   );
   return item;
 }
@@ -104,8 +181,8 @@ export async function updateInspirationStatus(
   await db.execute("UPDATE inspirations SET status=$1,updated_at=$2 WHERE id=$3", [status, nowIso(), id]);
 }
 
-export async function fetchFutureLetters(): Promise<FutureLetter[]> {
-  const db = await getDb();
+export async function fetchFutureLetters(client?: DatabaseClient): Promise<FutureLetter[]> {
+  const db = client ?? await getDb();
   return db.select<FutureLetter[]>("SELECT * FROM future_letters ORDER BY deliver_at DESC");
 }
 
@@ -156,8 +233,8 @@ export async function openFutureLetter(id: string): Promise<void> {
 }
 
 /* Anniversaries */
-export async function fetchAnniversaries(): Promise<Anniversary[]> {
-  const db = await getDb();
+export async function fetchAnniversaries(client?: DatabaseClient): Promise<Anniversary[]> {
+  const db = client ?? await getDb();
   const rows = await db.select<Anniversary[]>(
     "SELECT * FROM anniversaries ORDER BY event_date ASC",
   );

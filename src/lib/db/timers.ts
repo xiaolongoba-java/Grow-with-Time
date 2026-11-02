@@ -1,6 +1,6 @@
 import type { Timer, TimerDraft } from "@/types";
 import { createId, nowIso } from "@/lib/dates";
-import { getDb } from "./client";
+import { getDb, type DatabaseClient } from "./client";
 
 /* Timers / 定时提醒 */
 function mapTimer(row: Timer): Timer {
@@ -15,8 +15,8 @@ function mapTimer(row: Timer): Timer {
   };
 }
 
-export async function fetchTimers(): Promise<Timer[]> {
-  const db = await getDb();
+export async function fetchTimers(client?: DatabaseClient): Promise<Timer[]> {
+  const db = client ?? await getDb();
   const rows = await db.select<Timer[]>(
     "SELECT * FROM timers ORDER BY running DESC, updated_at DESC",
   );

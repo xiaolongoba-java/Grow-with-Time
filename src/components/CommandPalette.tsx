@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "@/store/app";
 import { AppIcon } from "@/components/AppIcon";
-import { getSetting } from "@/lib/db";
+import { getSetting, searchLibrary, type LibrarySearchResult } from "@/lib/db";
 import type { NavId } from "@/types";
 import {
   HOTKEYS_CHANGED_EVENT,
@@ -19,6 +19,10 @@ const destinations: { id: NavId; label: string }[] = [
   { id: "growth", label: "打开成长目标" },
   { id: "daily-reflection", label: "打开今日拾光" },
   { id: "inspirations", label: "打开拾念箱" },
+  { id: "memos", label: "打开备忘录" },
+  { id: "moment-timeline", label: "打开时光线" },
+  { id: "habits", label: "打开习惯" },
+  { id: "ledger", label: "打开账本" },
   { id: "future-letters", label: "打开拾光变迁" },
   { id: "anniversaries", label: "打开纪念日" },
   { id: "reminders", label: "打开提醒" },
@@ -32,8 +36,11 @@ export function CommandPalette() {
   const setNav = useAppStore((state) => state.setNav);
   const selectTask = useAppStore((state) => state.selectTask);
   const addTask = useAppStore((state) => state.addTask);
+  const openSearchTarget = useAppStore((state) => state.openSearchTarget);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [results, setResults] = useState<LibrarySearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const paletteHotkey = hotkeyActionById("command_palette");
   const [paletteBinding, setPaletteBinding] = useState({
@@ -78,23 +85,36 @@ export function CommandPalette() {
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
+  useEffect(() => {
+    const value = query.trim();
+    if (!open || !value) { setResults([]); setSearching(false); return; }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void searchLibrary(value).then((found) => { if (!cancelled) setResults(found); })
+        .catch(() => { if (!cancelled) setResults([]); })
+        .finally(() => { if (!cancelled) setSearching(false); });
+    }, 150);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [query, open]);
+
   const taskResults = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return tasks.filter((task) => !task.deleted_at).slice(0, 6);
-    return tasks
-      .filter(
-        (task) =>
-          !task.deleted_at &&
-          `${task.title} ${task.description}`.toLowerCase().includes(normalized),
-      )
-      .slice(0, 8);
-  }, [query, tasks]);
+    if (query.trim()) return results;
+    return tasks.filter((task) => !task.deleted_at).slice(0, 6).map((task): LibrarySearchResult => ({
+      id: task.id, kind: "task", title: task.title, excerpt: task.description, date: task.due_date ?? "", archived: task.status === "completed",
+    }));
+  }, [query, tasks, results]);
 
   if (!open) return null;
 
   const close = () => {
     setOpen(false);
     setQuery("");
+  };
+  const openResult = (result: LibrarySearchResult) => {
+    if (result.kind === "task") selectTask(result.id);
+    else openSearchTarget({ kind: result.kind, id: result.id });
+    close();
   };
 
   return (
@@ -110,14 +130,13 @@ export function CommandPalette() {
           <input
             ref={inputRef}
             value={query}
-            placeholder="搜索任务或输入命令…"
+            placeholder="搜索任务、备忘录或拾念…"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || !query.trim()) return;
+              if (event.key !== "Enter" || !query.trim() || searching) return;
               const first = taskResults[0];
               if (first) {
-                selectTask(first.id);
-                close();
+                openResult(first);
                 return;
               }
               void addTask({ title: query.trim() });
@@ -147,23 +166,20 @@ export function CommandPalette() {
           </>
         ) : null}
 
-        <p className="command-label">任务</p>
+        <p className="command-label">{query.trim() ? "搜索结果" : "最近任务"}</p>
         <div className="command-results">
           {taskResults.map((task) => (
             <button
               key={task.id}
               type="button"
-              onClick={() => {
-                selectTask(task.id);
-                close();
-              }}
+              onClick={() => openResult(task)}
             >
-              <span>{task.status === "completed" ? "✓" : "○"}</span>
+              <span>{task.kind === "task" ? "○" : task.kind === "memo" ? "▤" : "✦"}</span>
               <strong>{task.title}</strong>
-              <small>{task.due_date ?? "无日期"}</small>
+              <small>{task.kind === "task" ? "任务" : task.kind === "memo" ? "备忘" : "拾念"}{task.archived ? " · 已归档" : ""}</small>
             </button>
           ))}
-          {!taskResults.length && query.trim() ? (
+          {!taskResults.length && query.trim() && !searching ? (
             <button
               type="button"
               onClick={() => {
@@ -174,6 +190,7 @@ export function CommandPalette() {
               ＋ 创建任务“{query.trim()}”
             </button>
           ) : null}
+          {searching ? <p className="command-label">正在搜索…</p> : null}
         </div>
       </section>
     </div>

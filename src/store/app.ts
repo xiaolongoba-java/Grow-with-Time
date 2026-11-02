@@ -6,6 +6,7 @@ import type {
   FilterState,
   Habit,
   HabitCheck,
+  HabitException,
   NavId,
   Project,
   SmartList,
@@ -28,6 +29,8 @@ import {
   remainingFocusSeconds,
 } from "@/lib/focusTimer";
 import { emitDataChanged } from "@/lib/widgetRefresh";
+import { normalizeBoardGroupBy } from "@/lib/board";
+import { clampIdleMinutes } from "@/lib/idle";
 import { interpretOpenFocus, toSafeIso, type FocusRecovery } from "@/lib/focusRecovery";
 import { buildTodayPlanPicker, type MorningPlanItem } from "@/lib/morningPlan";
 import {
@@ -38,6 +41,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { syncWindowChrome } from "@/lib/windowChrome";
 import { errorMessage } from "@/lib/errors";
+import { isPermissionGranted, sendNotification } from "@tauri-apps/plugin-notification";
 
 const emptyFilter = (): FilterState => ({
   keyword: "",
@@ -59,6 +63,7 @@ interface AppStore {
   smartLists: SmartList[];
   habits: Habit[];
   habitChecks: HabitCheck[];
+  habitExceptions: HabitException[];
   timers: Timer[];
   attachments: Attachment[];
   projects: Project[];
@@ -69,6 +74,7 @@ interface AppStore {
   dateScope: DateScope;
   calendarCursor: string;
   selectedTaskId: string | null;
+  searchTarget: { kind: "memo" | "inspiration"; id: string } | null;
   detailPreferEdit: boolean;
   createTaskOpen: boolean;
   activeTagId: string | null;
@@ -76,6 +82,10 @@ interface AppStore {
   filter: FilterState;
   allTasksFilter: TaskStatusFilter;
   focusTaskId: string | null;
+  focusMode: "pomodoro" | "flowtime";
+  focusPhase: "work" | "break";
+  focusCycle: number;
+  focusStartedAt: number | null;
   focusSeconds: number;
   focusEndsAt: number | null;
   focusRunning: boolean;
@@ -98,6 +108,8 @@ interface AppStore {
   setDateScope: (scope: DateScope) => void;
   setCalendarCursor: (date: string) => void;
   selectTask: (id: string | null, opts?: { edit?: boolean }) => void;
+  openSearchTarget: (target: { kind: "memo" | "inspiration"; id: string }) => void;
+  clearSearchTarget: () => void;
   openCreateTask: () => void;
   closeCreateTask: () => void;
   setActiveTag: (id: string | null) => void;
@@ -138,6 +150,7 @@ interface AppStore {
   addHabit: (title: string, target?: number) => Promise<void>;
   removeHabit: (id: string) => Promise<void>;
   toggleHabitDay: (habitId: string, date: string) => Promise<void>;
+  toggleHabitExcuse: (habitId: string, date: string) => Promise<void>;
 
   addTimer: (draft: TimerDraft) => Promise<Timer | null>;
   startTimer: (id: string) => Promise<void>;
@@ -153,9 +166,10 @@ interface AppStore {
   saveAi: (ai: AiSettings) => Promise<void>;
 
   setFocusTask: (id: string | null) => void;
+  setFocusMode: (mode: "pomodoro" | "flowtime") => void;
   tickFocus: () => void;
   persistFocusHeartbeat: (hidden?: boolean) => void;
-  toggleFocus: () => Promise<void>;
+  toggleFocus: (reason?: string | null, note?: string, endedAtMs?: number) => Promise<void>;
   resetFocus: () => Promise<void>;
   resolveFocusRecovery: (
     action: "continue" | "settle_activity" | "settle_planned" | "abandon",
@@ -185,6 +199,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   smartLists: [],
   habits: [],
   habitChecks: [],
+  habitExceptions: [],
   timers: [],
   attachments: [],
   projects: [],
@@ -202,12 +217,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
     desktopWidgetLayer: "bottom",
     ai: { baseUrl: "https://api.openai.com/v1", apiKey: "", model: "gpt-4o-mini" },
     onboardingComplete: false,
+    focusWorkMinutes: 25,
+    focusShortBreakMinutes: 5,
+    focusLongBreakMinutes: 15,
+    focusCyclesBeforeLongBreak: 4,
+    focusAutoStartNext: false,
+    focusIdlePause: true,
+    focusIdleMinutes: 5,
+    boardGroupBy: "status",
   },
   nav: "today",
   viewMode: "board",
   dateScope: "day",
   calendarCursor: todayDateString(),
   selectedTaskId: null,
+  searchTarget: null,
   detailPreferEdit: false,
   createTaskOpen: false,
   activeTagId: null,
@@ -215,6 +239,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   filter: emptyFilter(),
   allTasksFilter: "all",
   focusTaskId: null,
+  focusMode: "pomodoro",
+  focusPhase: "work",
+  focusCycle: 0,
+  focusStartedAt: null,
   focusSeconds: 25 * 60,
   focusEndsAt: null,
   focusRunning: false,
@@ -235,6 +263,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const staleFocusClosed = await db.abandonStaleOpenFocusSessions();
       const purgedLedgerRows = await db.purgeOldLedgerTrash();
       await get().refreshAll();
+      set({ focusSeconds: get().settings.focusWorkMinutes * 60 });
       applyTheme(get().settings.theme);
       const openFocus = await db.fetchOpenFocusSessions();
       const persistedFocus = await db.loadActiveFocus();
@@ -309,6 +338,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       smartLists,
       habits,
       habitChecks,
+      habitExceptions,
       timers,
       settings,
       projects,
@@ -321,6 +351,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       db.fetchSmartLists(),
       db.fetchHabits(),
       db.fetchHabitChecks(),
+      db.fetchHabitExceptions(),
       db.fetchTimers(),
       db.loadAppSettings(),
       db.fetchProjects(),
@@ -334,6 +365,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       smartLists,
       habits,
       habitChecks,
+      habitExceptions,
       timers,
       // Don't regress onboarding if a concurrent refresh raced ahead of persist.
       settings: {
@@ -388,6 +420,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
       selectedTaskId,
       detailPreferEdit: Boolean(opts?.edit),
     }),
+  openSearchTarget: (searchTarget) => {
+    get().setNav(searchTarget.kind === "memo" ? "memos" : "inspirations");
+    if (get().nav === (searchTarget.kind === "memo" ? "memos" : "inspirations")) set({ searchTarget });
+  },
+  clearSearchTarget: () => set({ searchTarget: null }),
   openCreateTask: () => set({ createTaskOpen: true, selectedTaskId: null }),
   closeCreateTask: () => set({ createTaskOpen: false }),
   setActiveTag: (activeTagId) => {
@@ -723,6 +760,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     await get().refreshAll();
   },
 
+  toggleHabitExcuse: async (habitId, date) => {
+    await db.toggleHabitException(habitId, date);
+    await get().refreshAll();
+  },
+
   addTimer: async (draft) => {
     try {
       const timer = await db.createTimer(draft);
@@ -828,6 +870,30 @@ export const useAppStore = create<AppStore>((set, get) => ({
           String(patch.onboardingComplete),
         );
       }
+      for (const [field, key, min, max] of [
+        ["focusWorkMinutes", "focus_work_minutes", 1, 180],
+        ["focusShortBreakMinutes", "focus_short_break_minutes", 1, 60],
+        ["focusLongBreakMinutes", "focus_long_break_minutes", 1, 120],
+        ["focusCyclesBeforeLongBreak", "focus_cycles_before_long_break", 1, 12],
+      ] as const) {
+        const value = patch[field];
+        if (value !== undefined) await db.setSetting(key, String(Math.max(min, Math.min(max, Math.round(value)))));
+      }
+      if (patch.focusAutoStartNext !== undefined) {
+        await db.setSetting("focus_auto_start_next", String(patch.focusAutoStartNext));
+      }
+      if (patch.focusIdlePause !== undefined) {
+        await db.setSetting("focus_idle_pause", String(patch.focusIdlePause));
+      }
+      if (patch.focusIdleMinutes !== undefined) {
+        await db.setSetting("focus_idle_minutes", String(clampIdleMinutes(patch.focusIdleMinutes)));
+      }
+      if (patch.boardGroupBy !== undefined) {
+        await db.setSetting("board_group_by", normalizeBoardGroupBy(patch.boardGroupBy));
+      }
+      if (patch.focusWorkMinutes !== undefined && !get().focusRunning && get().focusMode === "pomodoro") {
+        set({ focusSeconds: Math.max(1, Math.min(180, Math.round(patch.focusWorkMinutes))) * 60 });
+      }
       await emitDataChanged("settings");
     } catch (e) {
       set((state) => {
@@ -863,36 +929,59 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
     set({
       focusTaskId,
-      focusSeconds: 25 * 60,
+      focusSeconds: get().focusMode === "flowtime" ? 0 : get().settings.focusWorkMinutes * 60,
+      focusStartedAt: null,
       focusEndsAt: null,
       focusRunning: false,
       focusSessionId: null,
     });
   },
+  setFocusMode: (focusMode) => {
+    if (get().focusRunning) return;
+    set({ focusMode, focusPhase: "work", focusSeconds: focusMode === "flowtime" ? 0 : get().settings.focusWorkMinutes * 60, focusStartedAt: null, focusEndsAt: null });
+  },
   tickFocus: () => {
-    const { focusRunning, focusEndsAt, focusSessionId } = get();
+    const { focusRunning, focusEndsAt, focusSessionId, focusMode, focusPhase, focusStartedAt } = get();
     if (!focusRunning || focusEndsAt === null) return;
-    const next = remainingFocusSeconds(focusEndsAt);
+    const next = focusPhase === "work" && focusMode === "flowtime" && focusStartedAt !== null
+      ? Math.max(0, Math.floor((Date.now() - focusStartedAt) / 1000))
+      : remainingFocusSeconds(focusEndsAt);
     set({ focusSeconds: next });
+    if (focusPhase === "break" && next === 0) {
+      set({ focusRunning: false, focusPhase: "work", focusEndsAt: null,
+        focusSeconds: get().settings.focusWorkMinutes * 60, toast: "休息结束，可以开始下一段专注" });
+      if (get().settings.focusAutoStartNext) void get().toggleFocus();
+      return;
+    }
     if (Date.now() - lastFocusHeartbeatWrite >= FOCUS_HEARTBEAT_MS) {
       lastFocusHeartbeatWrite = Date.now();
       get().persistFocusHeartbeat();
     }
-    if (next === 0 && focusSessionId) {
+    if (focusPhase === "work" && focusMode === "pomodoro" && next === 0 && focusSessionId) {
       void db.finishFocusSession(focusSessionId).then(async () => {
         await db.saveActiveFocus(null);
         await get().refreshAll();
       });
+      const cycle = get().focusCycle + 1;
+      const longBreak = cycle % get().settings.focusCyclesBeforeLongBreak === 0;
+      const breakSeconds = (longBreak ? get().settings.focusLongBreakMinutes : get().settings.focusShortBreakMinutes) * 60;
       set({
-        focusRunning: false,
-        focusEndsAt: null,
+        focusRunning: true,
+        focusPhase: "break",
+        focusCycle: cycle,
+        focusSeconds: breakSeconds,
+        focusEndsAt: focusEndsAtFromRemaining(breakSeconds),
+        focusStartedAt: null,
         focusSessionId: null,
-        toast: "专注完成，已记录实际耗时",
+        toast: `专注完成，开始${longBreak ? "长" : "短"}休息`,
       });
+      void isPermissionGranted().then((granted) => {
+        if (granted) sendNotification({ title: "日进 · 休息时间", body: `已完成一轮专注，休息 ${breakSeconds / 60} 分钟` });
+      }).catch(() => undefined);
     }
   },
   persistFocusHeartbeat: (hidden = false) => {
-    const { focusRunning, focusSessionId, focusTaskId, focusEndsAt, focusSeconds } =
+    const { focusRunning, focusSessionId, focusTaskId, focusEndsAt, focusSeconds, focusMode } =
       get();
     if (!focusRunning || !focusSessionId || focusEndsAt == null) return;
     lastFocusHeartbeatWrite = Date.now();
@@ -903,29 +992,41 @@ export const useAppStore = create<AppStore>((set, get) => ({
       plannedSec: Math.max(focusSeconds, 1),
       lastHeartbeatAt: Date.now(),
       hiddenAt: hidden ? Date.now() : null,
+      mode: focusMode,
     });
   },
-  toggleFocus: async () => {
-    const { focusRunning, focusSessionId, focusTaskId, focusSeconds, focusEndsAt } =
+  toggleFocus: async (reason, note, endedAtMs) => {
+    const { focusRunning, focusSessionId, focusTaskId, focusSeconds, focusEndsAt, focusMode, focusPhase, focusStartedAt } =
       get();
+    if (focusPhase === "break") {
+      set({ focusRunning: false, focusPhase: "work", focusEndsAt: null,
+        focusSeconds: get().settings.focusWorkMinutes * 60, toast: "休息已结束" });
+      return;
+    }
     if (focusRunning) {
-      const remaining = remainingFocusSeconds(focusEndsAt);
+      const endedAt = endedAtMs !== undefined && Number.isFinite(endedAtMs)
+        ? Math.max(focusStartedAt ?? endedAtMs, endedAtMs)
+        : Date.now();
+      const remaining = focusMode === "flowtime" ? 0 : remainingFocusSeconds(focusEndsAt, endedAt);
       if (focusSessionId) {
-        await db.finishFocusSession(focusSessionId, "手动暂停");
+        await db.finishFocusSession(focusSessionId, reason?.trim() || "手动暂停", new Date(endedAt).toISOString(), note);
       }
       await db.saveActiveFocus(null);
       set({
         focusRunning: false,
         focusEndsAt: null,
-        focusSeconds: remaining > 0 ? remaining : focusSeconds,
+        focusStartedAt: null,
+        focusSeconds: focusMode === "flowtime" && endedAtMs !== undefined && focusStartedAt !== null
+          ? Math.max(0, Math.floor((endedAt - focusStartedAt) / 1000))
+          : focusMode === "flowtime" ? focusSeconds : remaining > 0 ? remaining : focusSeconds,
         focusSessionId: null,
         toast: "本次专注时间已记录",
       });
       await get().refreshAll();
       return;
     }
-    const session = await db.startFocusSession(focusTaskId);
-    const plannedSec = focusSeconds;
+    const session = await db.startFocusSession(focusTaskId, focusMode);
+    const plannedSec = focusMode === "flowtime" ? 12 * 60 * 60 : focusSeconds;
     const endsAt = focusEndsAtFromRemaining(plannedSec);
     await db.saveActiveFocus({
       sessionId: session.id,
@@ -934,12 +1035,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       plannedSec,
       lastHeartbeatAt: Date.now(),
       hiddenAt: null,
+      mode: focusMode,
     });
     set({
       focusRunning: true,
       focusSessionId: session.id,
       focusEndsAt: endsAt,
-      focusSeconds: remainingFocusSeconds(endsAt),
+      focusStartedAt: Date.parse(session.started_at),
+      focusSeconds: focusMode === "flowtime" ? 0 : remainingFocusSeconds(endsAt),
     });
   },
   resetFocus: async () => {
@@ -950,8 +1053,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
     await db.saveActiveFocus(null);
     set({
-      focusSeconds: 25 * 60,
+      focusSeconds: get().focusMode === "flowtime" ? 0 : get().settings.focusWorkMinutes * 60,
+      focusPhase: "work",
+      focusCycle: 0,
       focusEndsAt: null,
+      focusStartedAt: null,
       focusRunning: false,
       focusSessionId: null,
     });
@@ -1023,13 +1129,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
           plannedSec: Math.max(pending.remainingSec, 1),
           lastHeartbeatAt: Date.now(),
           hiddenAt: null,
+          mode: pending.session.mode ?? "pomodoro",
         });
         set({
           pendingFocusRecovery: null,
           focusTaskId: pending.session.task_id,
           focusSessionId: pending.session.id,
           focusEndsAt: pending.endsAt,
-          focusSeconds: pending.remainingSec,
+          focusMode: pending.session.mode ?? "pomodoro",
+          focusStartedAt: Date.parse(pending.session.started_at),
+          focusSeconds: pending.session.mode === "flowtime"
+            ? Math.max(0, Math.floor((Date.now() - Date.parse(pending.session.started_at)) / 1000))
+            : pending.remainingSec,
           focusRunning: true,
           toast: pending.extraCount
             ? `已继续上次专注，另外 ${pending.extraCount} 条已按计划时长结算`
@@ -1060,6 +1171,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         pendingFocusRecovery: null,
         focusSessionId: null,
         focusEndsAt: null,
+        focusStartedAt: null,
         focusRunning: false,
         toast: abandon
           ? "已放弃上次未结束的专注"
@@ -1074,6 +1186,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         pendingFocusRecovery: null,
         focusSessionId: null,
         focusEndsAt: null,
+        focusStartedAt: null,
         focusRunning: false,
         toast: "专注恢复未能完成，已关闭卡住的会话",
       });

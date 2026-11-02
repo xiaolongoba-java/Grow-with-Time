@@ -15,3 +15,5 @@ export * from "./db/moments";
 export * from "./db/projects";
 export * from "./db/backup";
 export * from "./db/ledger";
+export * from "./db/ledgerRecurring";
+export * from "./db/search";

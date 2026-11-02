@@ -768,6 +768,8 @@ body:has(.ledger-overlay) .nav-edge-expand {
   filter: blur(5px);
   user-select: none;
 }
+.privacy-mode-notice { flex: 0 0 auto; width: 100%; padding: 5px 12px; border: 0; color: #d9eaff; background: rgba(53,91,138,.9); text-align: center; font-size: 11px; cursor: pointer; }
+.privacy-mode-notice:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 
 .app-root[data-privacy="off"] .task-title {
   filter: none;
@@ -1344,4 +1346,36 @@ body:has(.ledger-overlay) .nav-edge-expand {
   .inbox-plan-action {
     transition: none;
   }
+}
+.ledger-history-panel { margin-top: 14px; }
+.ledger-history-tabs { display: flex; gap: 8px; margin: 12px 0; }
+.ledger-history-tabs button {
+  padding: 7px 12px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--bg-panel); color: var(--text-secondary); cursor: pointer;
+}
+.ledger-history-tabs button.active { border-color: var(--accent); color: var(--accent); }
+.ledger-history-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-bottom: 12px; }
+.ledger-history-filters label { display: grid; gap: 4px; color: var(--text-muted); font-size: 11px; }
+.ledger-history-filters input, .ledger-history-filters select {
+  min-width: 115px; max-width: 190px; height: 33px; padding: 5px 8px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-panel); color: var(--text-primary);
+}
+.ledger-history-filters label:first-child input { min-width: 180px; }
+.ledger-history-hint, .ledger-history-empty { color: var(--text-muted); font-size: 12px; }
+.ledger-history-error { color: var(--warning); font-size: 12px; }
+.ledger-history-results { display: grid; gap: 4px; max-height: 420px; overflow: auto; }
+.ledger-history-row {
+  display: grid; grid-template-columns: 95px minmax(150px, 1fr) 90px 120px auto;
+  align-items: center; gap: 10px; padding: 8px 3px;
+  border-bottom: 1px solid var(--border); font-size: 12px;
+}
+.ledger-history-row div { display: grid; min-width: 0; gap: 3px; }
+.ledger-history-row div strong, .ledger-history-row div small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger-history-row div small, .ledger-history-row time, .ledger-history-row > span { color: var(--text-muted); }
+.ledger-history-row > strong.expense { color: var(--danger); }
+.ledger-history-row > strong.income { color: var(--success); }
+@media (max-width: 760px) {
+  .ledger-history-row { grid-template-columns: 78px minmax(100px, 1fr) 100px auto; }
+  .ledger-history-row > span { display: none; }
 }

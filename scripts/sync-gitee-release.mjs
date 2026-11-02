@@ -7,7 +7,7 @@
  *
  * GitHub Actions: store GITEE_TOKEN in repository secrets.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +48,8 @@ export function normalizeInstallerName(name) {
 }
 
 export function extractReleaseNotes(version, readme = readFileSync(new URL("README.md", root), "utf8")) {
+  const notesPath = new URL(`docs/releases/v${version}.md`, root);
+  if (existsSync(notesPath)) return readFileSync(notesPath, "utf8").trim();
   const marker = `#### v${version}`;
   const start = readme.indexOf(marker);
   if (start < 0) return `Release v${version}`;

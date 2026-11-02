@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { PageCloseButton } from "@/components/PageCloseButton";
 import { useAppStore } from "@/store/app";
-import { fetchDailyReflections, fetchDaySnapshots, fetchGoalEntries, fetchGoals } from "@/lib/db";
+import { fetchDailyReflections, fetchDaySnapshots, fetchGoalEntries, fetchGoals, getSetting, setSetting } from "@/lib/db";
 import type { DailyReflection, DaySnapshot, Goal, GoalEntry } from "@/types";
-import { localDateKey, localWeekStartKey } from "@/lib/growth";
+import { localWeekStartKey } from "@/lib/growth";
+import { addDays, todayDateString } from "@/lib/dates";
+import { weeklyReviewStats } from "@/lib/weeklyReview";
+import { isActiveTask } from "@/lib/tasks";
 
 export function ReviewView() {
   const tasks = useAppStore((s) => s.tasks);
+  const [topThree, setTopThree] = useState<string[]>([]);
+  const [taskQuery, setTaskQuery] = useState("");
+  const nextWeek = addDays(localWeekStartKey(), 7);
   const [snapshots, setSnapshots] = useState<DaySnapshot[]>([]);
   const [reflections, setReflections] = useState<DailyReflection[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
@@ -23,50 +29,27 @@ export function ReviewView() {
     );
   }, []);
 
-  const stats = useMemo(() => {
-    const now = new Date();
-    const weekAgo = new Date(now);
-    weekAgo.setDate(now.getDate() - 6);
-    const days: string[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(weekAgo);
-      d.setDate(weekAgo.getDate() + i);
-      days.push(
-        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
-      );
-    }
+  useEffect(() => {
+    void getSetting(`weekly_top_three:${nextWeek}`).then((raw) => {
+      try { const parsed: unknown = JSON.parse(raw ?? "[]"); setTopThree(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string").slice(0, 3) : []); }
+      catch { setTopThree([]); }
+    });
+  }, [nextWeek]);
 
-    const created = days.map(
-      (d) => tasks.filter((t) => !t.parent_id && localDateKey(new Date(t.created_at)) === d).length,
-    );
-    const completed = days.map(
-      (d) =>
-        tasks.filter(
-          (t) => !t.parent_id && t.completed_at && localDateKey(new Date(t.completed_at)) === d,
-        ).length,
-    );
-    const roots = tasks.filter((t) => !t.parent_id);
-    const done = roots.filter((t) => t.status === "completed").length;
-    const rate = roots.length ? Math.round((done / roots.length) * 100) : 0;
-    const delayed = roots.filter(
-      (t) =>
-        t.status === "completed" &&
-        t.due_date &&
-        t.completed_at &&
-        localDateKey(new Date(t.completed_at)) > t.due_date,
-    ).length;
-    const delayRate = done ? Math.round((delayed / done) * 100) : 0;
+  const stats = useMemo(() => weeklyReviewStats(tasks, todayDateString()), [tasks]);
 
-    const hours = Array.from({ length: 24 }, () => 0);
-    for (const t of roots) {
-      if (!t.completed_at) continue;
-      const h = new Date(t.completed_at).getHours();
-      hours[h] += 1;
-    }
-    const peak = hours.indexOf(Math.max(...hours));
+  const topCandidates = useMemo(() => tasks.filter((task) =>
+    !task.parent_id && !task.deleted_at && (isActiveTask(task) || topThree.includes(task.id)) &&
+    task.title.toLocaleLowerCase().includes(taskQuery.trim().toLocaleLowerCase())
+  ).sort((a, b) => Number(topThree.includes(b.id)) - Number(topThree.includes(a.id)) || a.priority - b.priority || b.updated_at.localeCompare(a.updated_at))
+    .slice(0, 15), [tasks, taskQuery, topThree]);
 
-    return { days, created, completed, rate, delayRate, peak, max: Math.max(1, ...created, ...completed) };
-  }, [tasks]);
+  const toggleTopThree = (id: string) => {
+    const next = topThree.includes(id) ? topThree.filter((value) => value !== id) : [...topThree, id].slice(0, 3);
+    if (!topThree.includes(id) && topThree.length >= 3) return;
+    setTopThree(next);
+    void setSetting(`weekly_top_three:${nextWeek}`, JSON.stringify(next));
+  };
 
   const reflectionEntries = useMemo(() => {
     const snapshotMap = new Map(snapshots.map((item) => [item.plan_date, item]));
@@ -95,7 +78,7 @@ export function ReviewView() {
   }, [reflections, snapshots]);
 
   const weekCreated = stats.created.reduce((sum, value) => sum + value, 0);
-  const weekCompleted = stats.completed.reduce((sum, value) => sum + value, 0);
+  const weekCompleted = stats.completedCount;
   const activeGoals = goals.filter((goal) => goal.status === "active");
   const weekday = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("zh-CN", { weekday: "short" });
 
@@ -103,7 +86,7 @@ export function ReviewView() {
     <main className="main-workspace review-workspace">
       <header className="review-hero">
         <div>
-          <span className="review-kicker">WEEKLY REVIEW · 近 7 日</span>
+          <span className="review-kicker">WEEKLY REVIEW · 本周 {stats.start.slice(5)}—{todayDateString().slice(5)}</span>
           <h2>这一周，时间留下了什么</h2>
           <p>不只看完成了多少，也看看精力落在哪里、哪些片段值得留下。</p>
         </div>
@@ -112,17 +95,17 @@ export function ReviewView() {
       </header>
 
       <section className="review-metrics" aria-label="本周摘要">
-        <article><span>整体完成率</span><strong>{stats.rate}%</strong><small>全部任务累计表现</small></article>
-        <article><span>延期完成</span><strong>{stats.delayRate}%</strong><small>{stats.delayRate ? "可以留意计划余量" : "节奏保持得很好"}</small></article>
-        <article><span>高效时段</span><strong>{stats.peak}:00</strong><small>最常完成任务的时间</small></article>
+        <article><span>本周完成率</span><strong>{stats.rate}%</strong><small>本周新建、计划或截止的任务</small></article>
+        <article><span>本周延期完成</span><strong>{stats.delayRate}%</strong><small>按本周完成任务的截止日期计算</small></article>
+        <article><span>本周常完成时段</span><strong>{stats.peakHour === null ? "—" : `${stats.peakHour}:00`}</strong><small>按本周完成时间计算</small></article>
       </section>
 
       <div className="review-main-grid">
         <section className="review-story-card review-rhythm">
-          <div className="review-section-head"><div><span>七日节奏</span><h3>新计划与完成情况</h3></div><div className="review-chart-legend"><i className="is-created" />新增 {weekCreated}<i className="is-completed" />完成 {weekCompleted}</div></div>
+          <div className="review-section-head"><div><span>本周节奏</span><h3>新计划与完成情况</h3></div><div className="review-chart-legend"><i className="is-created" />新增 {weekCreated}<i className="is-completed" />完成 {weekCompleted}</div></div>
           <div className="review-rhythm-chart">
-            {stats.days.map((day, i) => <div className="review-day" key={day} title={`${day} · 新增 ${stats.created[i]} · 完成 ${stats.completed[i]}`}>
-              <div className="review-bar-pair"><i className="is-created" style={{ height: `${Math.max(5, (stats.created[i] / stats.max) * 100)}%` }} /><i className="is-completed" style={{ height: `${Math.max(5, (stats.completed[i] / stats.max) * 100)}%` }} /></div>
+            {stats.days.map((day, i) => <div className={`review-day ${day > todayDateString() ? "is-future" : ""}`} key={day} title={`${day} · 新增 ${stats.created[i]} · 完成 ${stats.completed[i]}`}>
+              <div className="review-bar-pair"><i className="is-created" style={{ height: day > todayDateString() ? "0%" : `${Math.max(5, (stats.created[i] / stats.max) * 100)}%` }} /><i className="is-completed" style={{ height: day > todayDateString() ? "0%" : `${Math.max(5, (stats.completed[i] / stats.max) * 100)}%` }} /></div>
               <strong>{weekday(day)}</strong><span>{day.slice(5).replace("-", "/")}</span>
             </div>)}
           </div>
@@ -134,7 +117,7 @@ export function ReviewView() {
           {activeGoals.map((goal) => {
             const startKey = localWeekStartKey();
             const value = goalEntries
-              .filter((entry) => entry.goal_id === goal.id && entry.entry_date >= startKey)
+              .filter((entry) => entry.goal_id === goal.id && entry.entry_date >= startKey && entry.entry_date <= todayDateString())
               .reduce((sum, entry) => sum + Number(entry.value), 0);
             return (
               <div key={goal.id} className="review-goal-row">
@@ -148,6 +131,16 @@ export function ReviewView() {
         </div>
         </section>
       </div>
+
+      <section className="review-story-card review-next-week">
+        <div className="review-section-head"><div><span>下周方向 · {nextWeek}</span><h3>选出最重要的三件事</h3></div><b>{topThree.length}/3</b></div>
+        <p className="review-soft-empty">从未完成的任务中选择，选择会保存在下周重点清单里。</p>
+        <input className="field" aria-label="搜索下周重点任务" placeholder="搜索任务" value={taskQuery} onChange={(event) => setTaskQuery(event.target.value)} />
+        <div className="review-top-list">{topCandidates.map((task) => <button type="button" key={task.id} className={topThree.includes(task.id) ? "is-selected" : ""} onClick={() => toggleTopThree(task.id)}>
+          <span>{topThree.includes(task.id) ? `${topThree.indexOf(task.id) + 1}.` : "+"}</span>{task.title}
+        </button>)}</div>
+        {!topCandidates.length ? <p className="review-soft-empty">没有匹配的待办任务。</p> : null}
+      </section>
 
       <section className="review-story-card review-reflections">
         <div className="review-reflections-head">

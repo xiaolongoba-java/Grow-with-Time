@@ -6,6 +6,7 @@ import {
   findTimeConflictIds,
   parseReminderMinutes,
   pendingEstimatedMinutes,
+  summarizeDayCapacity,
   suggestDaySchedule,
 } from "./planning";
 import type { Task } from "@/types";
@@ -35,6 +36,16 @@ describe("planning helpers", () => {
     ).toBe(75);
   });
 
+  it("marks incomplete estimates separately from an overloaded day", () => {
+    const summary = summarizeDayCapacity([
+      task({ estimated_minutes: 300 }),
+      task({ estimated_minutes: 240 }),
+      task({ estimated_minutes: null }),
+      task({ status: "completed", estimated_minutes: 90 }),
+    ]);
+    expect(summary).toMatchObject({ plannedMinutes: 540, unknownCount: 1, percent: 113, overCapacity: true });
+  });
+
   it("chooses the first gap between existing tasks", () => {
     const slot = findFirstAvailableTimeSlot(
       [
@@ -48,7 +59,7 @@ describe("planning helpers", () => {
     expect(slot).toEqual({ start: "10:00", end: "11:00" });
   });
 
-  it("occupies both due_date and my_day_date when finding free time", () => {
+  it("does not occupy today with a time block on a different date", () => {
     const slot = findFirstAvailableTimeSlot(
       [
         task({
@@ -62,7 +73,7 @@ describe("planning helpers", () => {
       60,
       9 * 60,
     );
-    expect(slot).toEqual({ start: "10:00", end: "11:00" });
+    expect(slot).toEqual({ start: "09:00", end: "10:00" });
   });
 
   it("ignores completed tasks when choosing a free time", () => {
@@ -84,7 +95,7 @@ describe("planning helpers", () => {
     });
   });
 
-  it("defers plan and due fields shown on the today board", () => {
+  it("defers the plan while preserving the deadline", () => {
     expect(
       buildTaskDeferredUpdate(
         { my_day_date: "2026-08-05", due_date: "2026-08-05" },
@@ -92,7 +103,7 @@ describe("planning helpers", () => {
         "2026-08-06",
         "2026-08-05",
       ),
-    ).toEqual({ my_day_date: "2026-08-06", due_date: "2026-08-06" });
+    ).toEqual({ my_day_date: "2026-08-06" });
     expect(
       buildTaskDeferredUpdate(
         { my_day_date: null, due_date: "2026-08-04" },
@@ -100,7 +111,7 @@ describe("planning helpers", () => {
         "2026-08-06",
         "2026-08-05",
       ),
-    ).toEqual({ due_date: "2026-08-06" });
+    ).toEqual({ my_day_date: "2026-08-06" });
     expect(
       buildTaskDeferredUpdate(
         { my_day_date: "2026-08-05", due_date: null },
@@ -112,9 +123,9 @@ describe("planning helpers", () => {
   });
 
   it("finds overlapping tasks but not adjacent tasks", () => {
-    const first = task({ id: "a", due_time: "09:00", end_time: "10:00" });
-    const overlap = task({ id: "b", due_time: "09:30", end_time: "10:30" });
-    const adjacent = task({ id: "c", due_time: "10:30", end_time: "11:00" });
+    const first = task({ id: "a", plan_date: "2026-08-05", plan_start: "09:00", plan_end: "10:00" });
+    const overlap = task({ id: "b", plan_date: "2026-08-05", plan_start: "09:30", plan_end: "10:30" });
+    const adjacent = task({ id: "c", plan_date: "2026-08-05", plan_start: "10:30", plan_end: "11:00" });
     expect([...findTimeConflictIds([first, overlap, adjacent])].sort()).toEqual([
       "a",
       "b",
@@ -125,8 +136,9 @@ describe("planning helpers", () => {
     const fixed = task({
       id: "fixed",
       flexible: 0,
-      due_time: "09:30",
-      end_time: "10:30",
+      plan_date: "2026-08-05",
+      plan_start: "09:30",
+      plan_end: "10:30",
     });
     const flexible = task({
       id: "flex",

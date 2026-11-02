@@ -35,7 +35,7 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
   const [draft, setDraft] = useState("");
   const [tagName, setTagName] = useState("");
   const [hints, setHints] = useState<string[]>([]);
-  const [momentsOpen, setMomentsOpen] = useState(["daily-reflection", "inspirations", "future-letters", "anniversaries"].includes(nav));
+  const [momentsOpen, setMomentsOpen] = useState(["daily-reflection", "moment-timeline", "inspirations", "future-letters", "anniversaries"].includes(nav));
   const [moreOpen, setMoreOpen] = useState(["all", "habits", "reminders", "review", "memos", "projects", "toolbox"].includes(nav));
   const draftRef = useRef<HTMLInputElement>(null);
 
@@ -45,7 +45,7 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
     return {
       today: roots.filter(
         (t) =>
-          isActiveTask(t) && ((t.due_date !== null && t.due_date <= today) || t.my_day_date === today),
+          isActiveTask(t) && ((t.due_date !== null && t.due_date <= today) || t.my_day_date === today || t.plan_date === today),
       ).length,
       inbox: roots.filter((t) => isInboxTask(t, today)).length,
       all: roots.filter((t) => isActiveTask(t) || t.status === "completed").length,
@@ -168,13 +168,14 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
         <span className="nav-item-label"><AppIcon name="budget" size={17} />预算</span>
       </button>
       <div className="nav-section-label">拾光</div>
-      <button type="button" className={`nav-item nav-group-trigger ${["daily-reflection", "inspirations", "future-letters", "anniversaries"].includes(nav) ? "active" : ""}`} aria-expanded={momentsOpen} onClick={() => { setMomentsOpen((value) => !value); if (!["daily-reflection", "inspirations", "future-letters", "anniversaries"].includes(nav)) setNav("daily-reflection"); }}>
+      <button type="button" className={`nav-item nav-group-trigger ${["daily-reflection", "moment-timeline", "inspirations", "future-letters", "anniversaries"].includes(nav) ? "active" : ""}`} aria-expanded={momentsOpen} onClick={() => { setMomentsOpen((value) => !value); if (!["daily-reflection", "moment-timeline", "inspirations", "future-letters", "anniversaries"].includes(nav)) setNav("daily-reflection"); }}>
         <span className="nav-item-label"><AppIcon name="sparkle" size={17} />拾光</span><span className="nav-group-chevron">{momentsOpen ? "−" : "+"}</span>
       </button>
       {momentsOpen ? <div className="nav-subgroup">
       {(
         [
           ["daily-reflection", "今日拾光", "today"],
+          ["moment-timeline", "时光线", "review"],
           ["inspirations", "拾念箱", "memo"],
           ["future-letters", "拾光变迁", "review"],
           ["anniversaries", "纪念日", "heart"],
@@ -281,7 +282,7 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
       <footer className="nav-side-footer" aria-label="全局工具">
         <button type="button" className={nav === "settings" ? "active" : ""} onClick={() => setNav("settings")}><AppIcon name="settings" size={17} />设置</button>
         <button type="button" className={nav === "trash" ? "active" : ""} onClick={() => setNav("trash")}><AppIcon name="trash" size={17} />回收站</button>
-        <button type="button" onClick={() => { void toggleDesktopWidgets(desktopWidgetMode, desktopWidgetLayer); }}><AppIcon name="panel" size={17} />桌面组件</button>
+        <button type="button" title="在设置中选择桌面组件布局" onClick={() => { void toggleDesktopWidgets(desktopWidgetMode, desktopWidgetLayer); }}><AppIcon name="panel" size={17} />桌面组件</button>
       </footer>
       {onCollapse ? (
         <button

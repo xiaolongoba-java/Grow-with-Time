@@ -9,6 +9,9 @@ function task(partial: Partial<Task> & Pick<Task, "id" | "title">): Task {
     priority: 3,
     status: "pending",
     due_date: null,
+    plan_date: null,
+    plan_start: null,
+    plan_end: null,
     due_time: null,
     end_time: null,
     sort_order: 0,
@@ -70,14 +73,24 @@ describe("task export ranges", () => {
         task({ id: "e", title: "child", parent_id: "a", due_date: "2026-09-22" }),
       ],
       range,
+      "planned",
     );
-    expect(rows.map((item) => item.id)).toEqual(["a", "b", "c"]);
+    expect(rows.map((item) => item.id)).toEqual(["a", "b"]);
+  });
+
+  it("uses actual completion time even when the due date was in an earlier period", () => {
+    const range = taskExportRange("week", "2026-09-23");
+    const rows = tasksInExportRange([
+      task({ id: "late", title: "逾期后完成", due_date: "2026-09-01", completed_at: "2026-09-25T08:00:00.000Z", status: "completed" }),
+      task({ id: "old", title: "之前完成", due_date: "2026-09-24", completed_at: "2026-09-01T08:00:00.000Z", status: "completed" }),
+    ], range);
+    expect(rows.map((item) => item.id)).toEqual(["late"]);
   });
 
   it("writes a csv with the period label", () => {
     const range = taskExportRange("month", "2026-09-23");
     const csv = buildTaskExportCsv(
-      [task({ id: "a", title: "写周报", due_date: "2026-09-10" })],
+      [task({ id: "a", title: "写周报", completed_at: "2026-09-10T10:00:00.000Z", status: "completed" })],
       range,
       { a: ["t1"] },
       [{ id: "t1", name: "工作" }],

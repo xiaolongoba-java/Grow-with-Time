@@ -20,6 +20,7 @@ import { MorningPlanDialog } from "@/components/MorningPlanDialog";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { GlassTitlebar } from "@/components/GlassTitlebar";
 import { VersionUpdateNotice } from "@/components/VersionUpdateNotice";
+import { formatIdleDuration, idlePauseAt, readIdleSeconds, shouldPauseForIdle } from "@/lib/idle";
 import { nextRunningTimerDueAt } from "@/lib/timers";
 import {
   createNotificationRecord,
@@ -35,7 +36,8 @@ import {
 import { privacySafeNotification } from "@/lib/privacy";
 import { useAppStore } from "@/store/app";
 import { filterTasksByView } from "@/lib/tasks";
-import { todayDateString } from "@/lib/dates";
+import { startOfWeek, todayDateString } from "@/lib/dates";
+import { habitReminderDue } from "@/lib/habits";
 import { openDesktopWidgets } from "@/lib/desktopWidgets";
 import {
   HOTKEY_ACTIONS,
@@ -102,6 +104,36 @@ export function MainApp() {
   const refreshTimers = useAppStore((s) => s.refreshTimers);
   const focusRunning = useAppStore((s) => s.focusRunning);
   const tickFocus = useAppStore((s) => s.tickFocus);
+
+  useEffect(() => {
+    if (!ready) return;
+    let busy = false;
+    const deliverHabitReminders = async () => {
+      if (busy || !await isPermissionGranted()) return;
+      busy = true;
+      try {
+        const state = useAppStore.getState();
+        const now = new Date();
+        const today = todayDateString();
+        for (const habit of state.habits) {
+          const thisWeek = startOfWeek(today);
+          if (state.habitChecks.filter((item) => item.habit_id === habit.id && item.check_date >= thisWeek && item.check_date <= today).length >= habit.target_per_week) continue;
+          const checked = state.habitChecks.some((item) => item.habit_id === habit.id && item.check_date === today);
+          const excused = state.habitExceptions.some((item) => item.habit_id === habit.id && item.exception_date === today);
+          if (!habitReminderDue(habit.reminder_time, today, now, checked, excused)) continue;
+          const key = `habit_reminder_last:${habit.id}`;
+          if (await getSetting(key) === today) continue;
+          sendNotification(state.settings.privacyMode
+            ? { title: "日进 · 习惯提醒", body: "今天还有一个习惯等待打卡" }
+            : { title: `习惯提醒 · ${habit.title}`, body: "打开习惯追踪，完成今天的打卡" });
+          await setSetting(key, today);
+        }
+      } finally { busy = false; }
+    };
+    void deliverHabitReminders().catch(() => undefined);
+    const timer = window.setInterval(() => void deliverHabitReminders().catch(() => undefined), 60_000);
+    return () => window.clearInterval(timer);
+  }, [ready]);
   const [appHotkeys, setAppHotkeys] = useState<Record<HotkeyActionId, HotkeyDraft>>(() =>
     Object.fromEntries(
       HOTKEY_ACTIONS.map((action) => [
@@ -295,6 +327,30 @@ export function MainApp() {
       window.removeEventListener("pagehide", onPageHide);
     };
   }, [focusRunning, tickFocus]);
+
+  // Pause a running session when the machine has been idle for a while, so
+  // focus totals do not include time spent away from the desk.
+  useEffect(() => {
+    if (!focusRunning || !settings.focusIdlePause) return;
+    let stopped = false;
+    const check = async () => {
+      const state = useAppStore.getState();
+      if (stopped || !state.focusRunning || state.focusPhase !== "work") return;
+      const idle = await readIdleSeconds();
+      if (stopped || idle === null) return;
+      if (!shouldPauseForIdle(idle, state.settings.focusIdleMinutes)) return;
+      const label = formatIdleDuration(idle);
+      const pausedAt = idlePauseAt(Date.now(), idle, state.focusStartedAt ?? Date.now(),
+        state.focusMode === "pomodoro" ? state.focusEndsAt : null);
+      await state.toggleFocus(`离开电脑 ${label}`, undefined, pausedAt);
+      if (!stopped) state.setToast(`检测到你离开 ${label}，专注已自动暂停`);
+    };
+    const timer = window.setInterval(() => void check().catch(() => undefined), 30_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [focusRunning, settings.focusIdlePause, settings.focusIdleMinutes]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -834,6 +890,11 @@ export function MainApp() {
   return (
     <div className="app-root" data-privacy={settings.privacyMode ? "on" : "off"}>
       <GlassTitlebar />
+      {settings.privacyMode ? (
+        <button type="button" className="privacy-mode-notice" onClick={() => setNav("settings")} title="前往设置调整无痕模式">
+          无痕模式已开启 · 任务标题已隐藏 · 前往设置
+        </button>
+      ) : null}
       <div
         className={`app-body ${detailOpen ? "detail-open" : ""} ${navCollapsed ? "nav-collapsed" : ""}`}
       >

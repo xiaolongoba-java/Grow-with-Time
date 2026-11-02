@@ -14,6 +14,24 @@ export function extractMomentTags(content: string): string[] {
   return [...new Set([...content.matchAll(/#([^\s#]+)/g)].map((match) => match[1]))];
 }
 
+export function normalizeCollectionName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").slice(0, 24);
+}
+
+export function extractCollectionMention(content: string): string | null {
+  const matches = [...content.matchAll(/(?:^|[\s])@([^\s@#]+)/g)];
+  const last = matches.at(-1)?.[1];
+  return last ? normalizeCollectionName(last) || null : null;
+}
+
+export function stripInspirationMarkup(content: string): string {
+  return content
+    .replace(/#[^\s#]+/g, "")
+    .replace(/(^|\s)@[^\s@#]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function buildDailyMomentSummary(tasks: Task[], date: string): string {
   const completed = tasks.filter(
     (task) => !task.parent_id && task.completed_at && localDateKey(new Date(task.completed_at)) === date,

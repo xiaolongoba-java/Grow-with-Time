@@ -94,7 +94,7 @@ export function TimePicker({
   );
 }
 
-/** Required start + deadline (end) time range. */
+/** Required start and end of a planned work block. */
 export function TimeRangeFields({
   start,
   end,
@@ -131,7 +131,7 @@ export function TimeRangeFields({
         />
       </div>
       <div>
-        <label className="field-label">截止时间 *</label>
+        <label className="field-label">结束时间 *</label>
         <TimePicker
           value={end}
           onChange={handleEnd}
@@ -139,7 +139,7 @@ export function TimeRangeFields({
         />
       </div>
       {!start || !end ? (
-        <p className="time-range-hint">开始时间与截止时间均为必填</p>
+        <p className="time-range-hint">开始时间与结束时间均为必填</p>
       ) : null}
     </div>
   );

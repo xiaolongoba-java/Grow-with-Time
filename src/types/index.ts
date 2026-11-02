@@ -9,6 +9,8 @@ export type TaskStatus =
 export type TaskPriority = 1 | 2 | 3 | 4;
 export type ThemeMode = "light" | "dawn" | "glass" | "dark" | "system";
 export type ViewMode = "list" | "board" | "calendar";
+/** Grouping dimension for the board view; persisted per user. */
+export type BoardGroupBy = "status" | "priority" | "project" | "energy" | "tag";
 export type DateScope = "day" | "week" | "month";
 export type TaskStatusFilter = "all" | "active" | "completed";
 
@@ -27,6 +29,7 @@ export type NavId =
   | "review"
   | "growth"
   | "daily-reflection"
+  | "moment-timeline"
   | "inspirations"
   | "future-letters"
   | "anniversaries"
@@ -76,6 +79,10 @@ export interface Task {
   remind_minutes: number | null;
   reminder_minutes: number[];
   estimated_minutes: number | null;
+  /** A single planned work block; independent from the deadline. */
+  plan_date: string | null;
+  plan_start: string | null;
+  plan_end: string | null;
   project_id: string | null;
   my_day_date: string | null;
   blocked_by_id: string | null;
@@ -128,6 +135,15 @@ export interface Habit {
   created_at: string;
   goal_id: string | null;
   goal_contribution: number;
+  reminder_time: string | null;
+}
+
+export interface HabitException {
+  id: string;
+  habit_id: string;
+  exception_date: string;
+  kind: "excused";
+  created_at: string;
 }
 
 export interface HabitCheck {
@@ -186,6 +202,9 @@ export interface TaskDraft {
   remind_minutes?: number | null;
   reminder_minutes?: number[];
   estimated_minutes?: number | null;
+  plan_date?: string | null;
+  plan_start?: string | null;
+  plan_end?: string | null;
   project_id?: string | null;
   my_day_date?: string | null;
   relative_due_days?: number;
@@ -215,6 +234,9 @@ export interface TaskUpdate {
   remind_minutes?: number | null;
   reminder_minutes?: number[];
   estimated_minutes?: number | null;
+  plan_date?: string | null;
+  plan_start?: string | null;
+  plan_end?: string | null;
   project_id?: string | null;
   my_day_date?: string | null;
   blocked_by_id?: string | null;
@@ -254,6 +276,16 @@ export interface AppSettings {
   desktopWidgetLayer: DesktopWidgetLayer;
   ai: AiSettings;
   onboardingComplete: boolean;
+  focusWorkMinutes: number;
+  focusShortBreakMinutes: number;
+  focusLongBreakMinutes: number;
+  focusCyclesBeforeLongBreak: number;
+  focusAutoStartNext: boolean;
+  /** Auto-pause a running focus session after the machine stays idle. */
+  focusIdlePause: boolean;
+  /** Minutes without keyboard/mouse input before the session pauses. */
+  focusIdleMinutes: number;
+  boardGroupBy: BoardGroupBy;
 }
 
 export interface Project {
@@ -285,6 +317,8 @@ export interface FocusSession {
   ended_at: string | null;
   duration_sec: number;
   interruption_reason: string | null;
+  mode: "pomodoro" | "flowtime";
+  note: string;
   created_at: string;
 }
 
@@ -312,12 +346,22 @@ export interface DailyReflection {
   updated_at: string;
 }
 
+export interface InspirationCollection {
+  id: string;
+  name: string;
+  last_used_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Inspiration {
   id: string;
   content: string;
   tags_json: string;
   destination: "inbox" | "task" | "memo" | "reflection";
   status: "inbox" | "processed" | "archived";
+  collection_id: string | null;
+  source_url: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -456,7 +500,7 @@ export interface AppNotification {
 }
 
 export interface BackupPayload {
-  version: 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   exportedAt: string;
   tasks: Task[];
   tags: Tag[];
@@ -465,6 +509,7 @@ export interface BackupPayload {
   smartLists: SmartList[];
   habits: Habit[];
   habitChecks: HabitCheck[];
+  habitExceptions?: HabitException[];
   memos?: Memo[];
   projects?: Project[];
   taskTemplates?: TaskTemplate[];
@@ -480,6 +525,7 @@ export interface BackupPayload {
   timers?: Timer[];
   dailyReflections?: DailyReflection[];
   inspirations?: Inspiration[];
+  inspirationCollections?: InspirationCollection[];
   futureLetters?: FutureLetter[];
   anniversaries?: Anniversary[];
   ledgerCategories?: Record<string, unknown>[];
@@ -488,5 +534,7 @@ export interface BackupPayload {
   ledgerBudgets?: Record<string, unknown>[];
   ledgerTags?: Record<string, unknown>[];
   ledgerTransactionTags?: Record<string, unknown>[];
+  ledgerRecurring?: Record<string, unknown>[];
+  ledgerRecurringOccurrences?: Record<string, unknown>[];
   settings: Record<string, string>;
 }
