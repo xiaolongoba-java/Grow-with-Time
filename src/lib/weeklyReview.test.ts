@@ -16,7 +16,7 @@ describe("weekly review", () => {
   it("uses only current-week work for completion, lateness and peak hour", () => {
     const result = weeklyReviewStats([
       task("old", { status: "completed", due_date: "2026-10-01", completed_at: "2026-10-05T09:00:00+08:00" }),
-      task("done", { status: "completed", due_date: "2026-11-02", completed_at: "2026-11-02T15:00:00+08:00" }),
+      task("done", { status: "completed", due_date: "2026-11-02", completed_at: new Date(2026, 10, 2, 15).toISOString() }),
       task("open", { due_date: "2026-11-03" }),
     ], "2026-11-03");
     expect(result.completedCount).toBe(1);
