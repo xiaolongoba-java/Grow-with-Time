@@ -33,7 +33,10 @@ export type NavId =
   | "inspirations"
   | "future-letters"
   | "anniversaries"
+  | "notes"
   | "memos"
+  | "mind-maps"
+  | "flowcharts"
   | "trash"
   | "settings"
   | "projects"
@@ -154,6 +157,7 @@ export interface HabitCheck {
 
 export interface Memo {
   id: string;
+  kind: "note" | "memo";
   title: string;
   content: string;
   pinned: number;
@@ -162,6 +166,45 @@ export interface Memo {
   created_at: string;
   updated_at: string;
 }
+
+export type KnowledgeKind = "memo" | "mind-map" | "flowchart";
+export type KnowledgeTargetKind = KnowledgeKind | "task" | "project";
+export type SearchTarget = { kind: KnowledgeKind | "inspiration" | "project"; id: string; nodeId?: string };
+export interface KnowledgeNotebook { id: string; name: string; created_at: string }
+export interface KnowledgeMetadata { owner_kind: KnowledgeKind; owner_id: string; notebook_id: string | null; tags_json: string }
+export interface KnowledgeAsset { id: string; owner_kind: KnowledgeKind; owner_id: string; name: string; mime: string; size: number; data_url: string; created_at: string }
+export interface KnowledgeLink { id: string; source_kind: KnowledgeTargetKind; source_id: string; target_kind: KnowledgeTargetKind; target_id: string; created_at: string }
+
+export type DiagramTheme = "sky" | "forest" | "ink" | "apricot" | "lilac" | "rose" | "ocean" | "midnight";
+export type MindStyle = "card" | "branch" | "pill" | "outline";
+export interface MindNode {
+  id: string;
+  text: string;
+  children: MindNode[];
+  collapsed?: boolean;
+  color?: string;
+  layout?: "right" | "balanced" | "left" | "down";
+  theme?: DiagramTheme;
+  style?: MindStyle;
+  density?: "compact" | "comfortable" | "roomy";
+  branchLine?: "curve" | "orthogonal" | "straight";
+  colorMode?: "branch" | "single";
+}
+
+export interface MindMap {
+  id: string;
+  title: string;
+  root_json: string;
+  pinned: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type FlowNodeKind = "start" | "process" | "decision" | "end";
+export interface FlowNode { id: string; kind: FlowNodeKind; label: string; x: number; y: number; color?: string }
+export interface FlowEdge { id: string; from: string; to: string; label?: string; route?: "curve" | "orthogonal" | "straight"; direction?: "auto" | "vertical" | "horizontal" }
+export interface FlowGraph { nodes: FlowNode[]; edges: FlowEdge[]; theme?: DiagramTheme }
+export interface Flowchart { id: string; title: string; graph_json: string; created_at: string; updated_at: string }
 
 export type TimerKind = "interval" | "task";
 
@@ -500,7 +543,7 @@ export interface AppNotification {
 }
 
 export interface BackupPayload {
-  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
   exportedAt: string;
   tasks: Task[];
   tags: Tag[];
@@ -511,6 +554,12 @@ export interface BackupPayload {
   habitChecks: HabitCheck[];
   habitExceptions?: HabitException[];
   memos?: Memo[];
+  mindMaps?: MindMap[];
+  flowcharts?: Flowchart[];
+  knowledgeNotebooks?: KnowledgeNotebook[];
+  knowledgeMetadata?: KnowledgeMetadata[];
+  knowledgeAssets?: KnowledgeAsset[];
+  knowledgeLinks?: KnowledgeLink[];
   projects?: Project[];
   taskTemplates?: TaskTemplate[];
   notifications?: AppNotification[];

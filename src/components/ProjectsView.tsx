@@ -1,3 +1,4 @@
+import { KnowledgeRelations } from "./KnowledgeTools";
 import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/app";
 import { AppIcon } from "@/components/AppIcon";
@@ -13,6 +14,8 @@ import {
 } from "@/lib/db";
 
 export function ProjectsView() {
+  const searchTarget=useAppStore((s)=>s.searchTarget);
+  useEffect(()=>{if(searchTarget?.kind!=="project")return;requestAnimationFrame(()=>document.getElementById("project-"+searchTarget.id)?.scrollIntoView({block:"center",behavior:"smooth"}));useAppStore.getState().clearSearchTarget();},[searchTarget]);
   const projects = useAppStore((state) => state.projects);
   const templates = useAppStore((state) => state.taskTemplates);
   const tasks = useAppStore((state) => state.tasks);
@@ -177,7 +180,7 @@ export function ProjectsView() {
                 ? Math.round((done / projectTasks.length) * 100)
                 : 0;
               return (
-                <article key={project.id} className="project-card">
+                <article key={project.id} id={"project-"+project.id} className="project-card">
                   <div className="project-card-head">
                     <span style={{ background: project.color }} />
                     <strong>{project.name}</strong>
@@ -229,7 +232,7 @@ export function ProjectsView() {
                       </button>
                     ))}
                   </div>
-                  <div className="milestone-list">
+                  <details className="project-note-links"><summary>关联笔记与图表</summary><KnowledgeRelations kind="project" id={project.id}/></details><div className="milestone-list">
                     {milestones
                       .filter((item) => item.project_id === project.id)
                       .map((item) => (

@@ -25,7 +25,6 @@ import {
   type LedgerTag,
   type LedgerTransaction,
 } from "@/lib/db";
-import { PageCloseButton } from "@/components/PageCloseButton";
 import { useAppStore } from "@/store/app";
 import { bindVisibleDataRefresh, emitDataChanged } from "@/lib/widgetRefresh";
 import { subscribeLedgerEntryOpen } from "@/lib/ledgerQuickAdd";
@@ -252,7 +251,6 @@ export function LedgerView({ mode = "ledger" }: { mode?: "ledger" | "budget" }) 
           <div className="ledger-month-switcher" aria-label="选择月份"><button onClick={() => setMonth(moveMonth(month, -1))} aria-label="上个月">‹</button><strong>{monthLabel(month)}</strong><button onClick={() => setMonth(moveMonth(month, 1))} aria-label="下个月">›</button></div>
           <button className="btn-ghost" onClick={() => void toggleHidden()}>{maskAmounts ? "显示金额" : "隐藏金额"}</button>
           <button className="btn-primary" onClick={() => openDrawer()}>＋ 记一笔</button>
-          <PageCloseButton />
         </div>
       </header>
 

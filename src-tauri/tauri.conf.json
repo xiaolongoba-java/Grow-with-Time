@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Grow with Time",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "identifier": "com.minimal.todo",
   "build": {
     "frontendDist": "../dist",
@@ -102,7 +102,12 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "backgroundColor": [0, 0, 0, 0],
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
         "skipTaskbar": true,
         "focus": true
       },
@@ -121,7 +126,12 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "backgroundColor": [0, 0, 0, 0],
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
         "skipTaskbar": true,
         "focus": true
       },
@@ -140,7 +150,12 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "backgroundColor": [0, 0, 0, 0],
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
         "skipTaskbar": true,
         "focus": true
       },
@@ -159,7 +174,12 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "backgroundColor": [0, 0, 0, 0],
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
         "skipTaskbar": true,
         "focus": true
       },
@@ -176,7 +196,12 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "backgroundColor": [0, 0, 0, 0],
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
         "skipTaskbar": true,
         "focus": false
       }
@@ -184,7 +209,9 @@
     "security": {
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**"]
+        "scope": [
+          "$APPDATA/**"
+        ]
       },
       "csp": {
         "default-src": "'self' customprotocol: asset:",

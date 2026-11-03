@@ -1,3 +1,4 @@
+import { KnowledgeRelations } from "./KnowledgeTools";
 import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/app";
 import { getSubtasks, subtaskProgress } from "@/lib/tasks";
@@ -349,6 +350,7 @@ export function DetailDrawer() {
             <p className="detail-view-desc">{task.description}</p>
           ) : null}
 
+          <details className="detail-section"><summary>来源与关联</summary><div className="detail-section-body"><KnowledgeRelations kind="task" id={task.id} title="关联笔记与图表" /></div></details>
           <div className="detail-meta-grid">
             <div className="detail-meta">
               <span className="field-label">截止日期</span>

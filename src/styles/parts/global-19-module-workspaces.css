@@ -1,0 +1,81 @@
+/* Independent workspaces share the same entry and return behavior as 思序笔记. */
+.app-body.module-focus { grid-template-columns: minmax(0, 1fr); }
+.app-body.module-focus .nav-side,
+.app-body.module-focus .icon-rail,
+.app-body.module-focus .nav-edge-expand { display: none; }
+.app-body.module-focus .detail-panel-backdrop { left: 0; }
+.app-body.module-focus.detail-open .detail-panel { max-width: 100%; }
+
+.module-workspace {
+  --module-accent: #986035;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+.module-ledger { --module-accent: #427e72; }
+:root[data-theme="dark"] .module-moments { --module-accent: #e4ae7c; }
+:root[data-theme="dark"] .module-ledger { --module-accent: #85c7b4; }
+.module-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 28px;
+  min-height: 60px;
+  padding: 0 24px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.module-header-brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.module-header-brand strong { color: var(--text-heading); font-size: 14px; font-weight: 750; }
+.module-brand-mark { display: grid; place-items: center; color: var(--module-accent); }
+.module-back {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-right: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+}
+.module-back:hover { color: var(--module-accent); background: var(--bg-soft); }
+.module-header-tabs { display: flex; align-self: stretch; gap: 24px; min-width: 0; }
+.module-header-tabs button {
+  position: relative;
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  font: 500 13px var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.module-header-tabs button:hover,
+.module-header-tabs button[aria-current] { color: var(--module-accent); }
+.module-header-tabs button[aria-current] { font-weight: 750; }
+.module-header-tabs button[aria-current]::after { content: ""; position: absolute; right: 2px; bottom: 0; left: 2px; height: 3px; border-radius: 3px 3px 0 0; background: var(--module-accent); }
+.module-header button:focus-visible { outline: 2px solid var(--module-accent); outline-offset: -3px; }
+.module-header-caption { margin-left: auto; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.module-workspace-body { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.module-workspace-body > .main-workspace { flex: 1; min-height: 0; }
+.module-workspace-body > .main-workspace > * { flex-shrink: 0; }
+.module-workspace-body > .ledger-view { padding: 32px max(28px, calc((100% - 1240px) / 2)); }
+.module-ledger .ledger-head-actions > .btn-primary { width: auto; margin: 0; flex: none; }
+
+@media (max-width: 1000px) {
+  .module-header { gap: 22px; }
+  .module-header-caption { display: none; }
+}
+@media (max-width: 720px) {
+  .module-header { flex-wrap: wrap; gap: 0; padding: 10px 16px 0; }
+  .module-header-brand { width: 100%; padding-bottom: 6px; }
+  .module-header-tabs { width: 100%; gap: 24px; overflow-x: auto; min-height: 42px; }
+  .module-workspace-body > .ledger-view { padding: 22px 16px; }
+}

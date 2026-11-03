@@ -1,0 +1,79 @@
+/* 参照常见绘图编辑器的信息层级：文件、工具、画布、属性。 */
+.app-body.diagram-focus { grid-template-columns: minmax(0, 1fr); }
+.app-body.diagram-focus .nav-side, .app-body.diagram-focus .icon-rail, .app-body.diagram-focus .nav-edge-expand { display: none; }
+.po-editor { display: grid; grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: 45px minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; background: #fff; }
+.po-editor-top { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 0 16px 0 9px; border-bottom: 1px solid #dfe5eb; background: #fff; }
+.po-editor-identity, .po-top-actions { display: flex; align-items: center; gap: 11px; min-width: 0; white-space: nowrap; }
+.po-editor-identity .po-back { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #60748a; font-size: 19px; cursor: pointer; }
+.po-editor-identity .po-back:hover, .po-top-actions > button:hover { background: #eef5fc; color: #1673bd; }
+.po-kind { color: #147ed1; font-size: 12px; font-weight: 800; }
+.po-file-name { overflow: hidden; max-width: min(360px, 32vw); padding-left: 10px; border-left: 1px solid #dfe5eb; color: #27384b; font-size: 12px; font-weight: 700; text-overflow: ellipsis; }
+.po-file-name input { width: min(220px, 23vw); padding: 4px 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; }
+.po-file-name input:focus-visible { box-shadow: 0 2px #1684d6; }
+.po-editor-identity small { color: #8797a8; font-size: 10px; }
+.po-top-actions > button { flex: none; padding: 6px 10px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #4f6276; font-size: 11px; font-weight: 700; cursor: pointer; }
+.po-top-actions > button.is-primary { border-color: #1684d6; background: #1684d6; color: #fff; }
+.po-top-actions > button.is-primary:hover { background: #0f73c0; color: #fff; }
+.po-top-actions > button:disabled { opacity: .45; cursor: not-allowed; }
+.po-editor .mind-library, .po-editor .flow-library { grid-column: 1; grid-row: 2; gap: 12px; padding: 13px 11px; border-right: 1px solid #dfe5eb; background: #fdfefe; }
+.po-editor .mind-library-head h2, .po-editor .flow-library-head h2 { font-family: inherit; font-size: 14px; }
+.po-editor .mind-library-head small, .po-editor .flow-library-head small { color: #8898a8; font-size: 10px; }
+.po-editor .mind-library-head button, .po-editor .flow-library-head button { padding: 6px 8px; border-radius: 5px; background: #1684d6; font-size: 10px; }
+.po-editor .mind-search { padding: 8px 9px; border-color: #dfe5eb; border-radius: 5px; background: #fff; }
+.po-editor .mind-map-list button, .po-editor .flow-list button { border-radius: 5px; padding: 9px 10px; }
+.po-editor .mind-map-list button.active, .po-editor .flow-list button.active { border-color: #c9dff0; background: #eef6fc; }
+.po-editor .mind-workspace, .po-editor .flow-workspace { grid-column: 2; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) 208px; grid-template-rows: 51px minmax(0, 1fr) 35px; min-width: 0; min-height: 0; background: #fff; }
+.po-editor .mind-toolbar, .po-editor .flow-toolbar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; min-height: 0; padding: 6px 14px; border-bottom: 1px solid #dfe5eb; background: #fff; }
+.po-editor .mind-toolbar > div:first-child, .po-editor .flow-title { gap: 1px; }
+.po-editor .mind-toolbar small, .po-editor .flow-title small { color: #8a9aaa; font-size: 9px; }
+.po-editor .mind-toolbar strong, .po-editor .flow-title input { color: #24384c; font-family: inherit; font-size: 13px; font-weight: 750; }
+.po-editor .mind-toolbar span { font-size: 10px; }
+.po-editor .mind-tools button, .po-editor .flow-toolbar button, .po-editor .flow-toolbar select, .po-editor .mind-more summary { padding: 6px 8px; border-color: #dce4ec; border-radius: 5px; background: #fff; color: #456177; font-size: 10px; }
+.po-editor .mind-tools button.is-primary, .po-editor .flow-toolbar button.is-primary { border-color: #1684d6; background: #1684d6; color: #fff; }
+.po-editor .mind-more > div { z-index: 20; border-radius: 7px; background: #fff; }
+.po-editor .mind-canvas-scroll, .po-editor .flow-canvas-scroll { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; background-color: #fff; }
+.po-editor .mind-canvas-scroll { background-image: none; }
+.po-editor .flow-canvas-scroll { background-image: linear-gradient(to right, #edf1f5 1px, transparent 1px), linear-gradient(to bottom, #edf1f5 1px, transparent 1px); background-size: 22px 22px; }
+.po-editor .mind-node { border-color: #d7e1ea; border-radius: 7px; box-shadow: 0 2px 7px rgba(25, 53, 84, .075); }
+.po-editor .mind-node.root { border-color: #1684d6 !important; background: #1684d6; }
+.po-editor .mind-node-mark { border-radius: 5px; }
+.po-editor .flow-node { border-radius: 7px; box-shadow: 0 2px 7px rgba(25, 53, 84, .08); }
+.po-editor .flow-node.start, .po-editor .flow-node.end { border-radius: 36px; }
+.po-editor .flow-node.decision { border-radius: 0; }
+.po-editor .mind-inspector, .po-editor .flow-inspector { grid-column: 2; grid-row: 2; overflow: auto; border: 0; border-left: 1px solid #dfe5eb; border-radius: 0; padding: 0; background: #fff; box-shadow: none; }
+.po-editor .po-inspector { display: block; align-items: initial; gap: 0; }
+.po-inspector-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 15px 14px 12px; border-bottom: 1px solid #edf0f4; }
+.po-inspector-heading strong { color: #283d52; font-size: 13px; }
+.po-inspector-heading span { color: #9aabb8; font-size: 10px; }
+.po-inspector .po-field { display: flex; flex-direction: column; gap: 7px; margin: 15px 14px; color: #6e8193; font-size: 10px; font-weight: 700; }
+.po-inspector .po-field input, .po-inspector .po-field select { width: 100%; padding: 8px 9px; border: 1px solid #dce4ec; border-radius: 5px; outline-color: #1684d6; background: #fff; color: #26394d; font: inherit; font-size: 11px; font-weight: 500; }
+.po-inspector .po-inspector-meta { display: flex; align-items: center; justify-content: space-between; margin: 0 14px; padding: 10px 0; border-top: 1px solid #edf0f4; color: #6e8193; font-size: 10px; }
+.po-inspector-meta strong { color: #26394d; }
+.po-inspector-actions, .po-inspector-section { display: flex; flex-direction: column; gap: 4px; padding: 13px 14px; }
+.po-inspector-actions button, .po-inspector-section button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 9px; border: 0; border-radius: 5px; background: transparent; color: #456177; font-size: 11px; font-weight: 650; text-align: left; cursor: pointer; }
+.po-inspector-actions button:hover, .po-inspector-section button:hover { background: #eef6fc; color: #1673bd; }
+.po-inspector-actions button.danger, .po-inspector-section button.danger { color: #b35e5a; }
+.po-inspector-actions button:disabled { opacity: .4; cursor: not-allowed; }
+.po-inspector-actions kbd { color: #9aabb8; font: inherit; font-size: 9px; }
+.po-inspector-section { border-top: 1px solid #edf0f4; }
+.po-inspector-section > strong { margin: 0 9px 4px; color: #283d52; font-size: 11px; }
+.po-inspector > p { padding: 12px 14px; color: #8a9aaa; font-size: 11px; line-height: 1.6; }
+.po-editor .mind-footer, .po-editor .flow-status { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 0; padding: 4px 12px; border-top: 1px solid #dfe5eb; background: #fff; color: #8a9aaa; font-size: 10px; }
+.po-editor .mind-footer button { padding: 2px 7px; border-radius: 4px; font-size: 10px; }
+.po-editor .mind-error { position: absolute; top: 52px; left: 0; right: 0; z-index: 4; }
+.po-editor .mind-empty { grid-column: 1 / -1; grid-row: 1 / -1; }
+.po-library-tabs { display: flex; gap: 2px; border-bottom: 1px solid #dfe5eb; }
+.po-library-tabs button { flex: 1; padding: 9px 5px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #7a8b9c; font-size: 11px; font-weight: 700; cursor: pointer; }
+.po-library-tabs button.active { border-bottom-color: #1684d6; color: #1673bd; }
+.flow-shapes { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; }
+.flow-shapes > small { margin: 12px 7px 5px; color: #8193a4; font-size: 10px; font-weight: 700; }
+.flow-shape-item { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #344a60; font-size: 11px; text-align: left; cursor: pointer; }
+.flow-shape-item:hover { border-color: #c9dff0; background: #eef6fc; }
+.flow-shape-item:disabled { opacity: .5; cursor: not-allowed; }
+.flow-shape-item > span:last-child { margin-left: auto; color: #8ba1b3; }
+.flow-shape-preview { display: block; flex: none; width: 30px; height: 18px; border: 1px solid #8ea6ba; background: #fff; }
+.flow-shape-preview.start, .flow-shape-preview.end { border-radius: 12px; }
+.flow-shape-preview.decision { border-radius: 0; clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); background: #f1e3be; }
+.flow-shapes p { margin: 16px 7px; color: #91a0af; font-size: 10px; line-height: 1.6; }
+@media (max-width: 750px) { .po-editor { grid-template-columns: 150px minmax(0, 1fr); grid-template-rows: 45px minmax(0,1fr); } .po-editor .mind-workspace, .po-editor .flow-workspace { grid-template-columns: minmax(0, 1fr) 172px; } .po-editor-identity small { display: none; } .po-editor .mind-toolbar, .po-editor .flow-toolbar { padding-inline: 9px; } .po-editor .mind-toolbar span { display: none; } .po-editor .mind-tools { gap: 3px; } .po-editor .mind-tools button, .po-editor .flow-toolbar button, .po-editor .flow-toolbar select, .po-editor .mind-more summary { padding: 6px; } }
+@media (max-width: 620px) { .po-editor { grid-template-columns: 52px minmax(0, 1fr); } .po-editor .mind-library, .po-editor .flow-library { overflow: hidden; padding: 9px 4px; } .po-editor .mind-library-head h2, .po-editor .mind-library-head small, .po-editor .mind-search, .po-editor .mind-map-list, .po-editor .flow-library-head, .po-editor .flow-list, .flow-shapes p, .flow-shapes > small, .flow-shape-item > span:nth-child(2), .flow-shape-item > span:last-child { display: none; } .po-editor .mind-library-head button { width: 42px; white-space: nowrap; font-size: 9px; } .po-library-tabs { flex-direction: column; } .po-library-tabs button { font-size: 9px; } .flow-shape-item { justify-content: center; padding: 6px 2px; } .po-editor .mind-workspace, .po-editor .flow-workspace { grid-template-columns: minmax(0,1fr); } .po-editor .mind-inspector, .po-editor .flow-inspector { display: none; } .po-editor-identity .po-kind { display: none; } .po-top-actions { gap: 2px; } }

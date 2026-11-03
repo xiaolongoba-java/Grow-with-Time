@@ -1138,6 +1138,70 @@ INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','31');
 "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 32,
+            description: "local_mind_maps",
+            sql: r#"
+CREATE TABLE IF NOT EXISTS mind_maps (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  root_json TEXT NOT NULL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mind_maps_updated ON mind_maps(pinned DESC, updated_at DESC);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','32');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 33,
+            description: "knowledge_notes_and_flowcharts",
+            sql: r#"
+ALTER TABLE memos ADD COLUMN kind TEXT NOT NULL DEFAULT 'memo' CHECK(kind IN ('note','memo'));
+CREATE TABLE IF NOT EXISTS flowcharts (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  graph_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_flowcharts_updated ON flowcharts(updated_at DESC);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','33');
+"#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 34,
+            description: "knowledge_library_assets_and_links",
+            sql: r#"
+CREATE TABLE IF NOT EXISTS knowledge_notebooks (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_metadata (
+  owner_kind TEXT NOT NULL CHECK(owner_kind IN ('memo','mind-map','flowchart')),
+  owner_id TEXT NOT NULL, notebook_id TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY(owner_kind,owner_id)
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_notebook ON knowledge_metadata(notebook_id);
+CREATE TABLE IF NOT EXISTS knowledge_assets (
+  id TEXT PRIMARY KEY, owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL,
+  name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+  data_url TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_assets_owner ON knowledge_assets(owner_kind,owner_id);
+CREATE TABLE IF NOT EXISTS knowledge_links (
+  id TEXT PRIMARY KEY, source_kind TEXT NOT NULL, source_id TEXT NOT NULL,
+  target_kind TEXT NOT NULL, target_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  UNIQUE(source_kind,source_id,target_kind,target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_links_target ON knowledge_links(target_kind,target_id);
+INSERT OR REPLACE INTO settings(key,value) VALUES('schema_contract','34');
+"#,
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -1545,7 +1609,7 @@ fn widget_nav_allowed(value: &str) -> bool {
         "today" | "myday" | "inbox" | "week" | "completed" | "all" | "board"
             | "calendar" | "tags" | "habits" | "reminders" | "review" | "growth"
             | "daily-reflection" | "inspirations" | "future-letters" | "anniversaries"
-            | "memos" | "trash" | "settings" | "projects" | "smart" | "toolbox"
+            | "memos" | "notes" | "mind-maps" | "flowcharts" | "trash" | "settings" | "projects" | "smart" | "toolbox"
             | "ledger" | "ledger-budget"
     )
 }
@@ -2295,7 +2359,12 @@ mod migration_upgrade_tests {
                 .execute(&mut connection).await.unwrap();
             sqlx::query("INSERT INTO inspirations (id,content,created_at,updated_at) VALUES ('old-note','旧灵感','2026-09-01','2026-09-01')")
                 .execute(&mut connection).await.unwrap();
-            for migration in migrations().iter().filter(|item| item.version > 24) {
+            for migration in migrations().iter().filter(|item| item.version > 24 && item.version <= 32) {
+                sqlx::raw_sql(migration.sql).execute(&mut connection).await.unwrap();
+            }
+            sqlx::query("INSERT INTO memos (id,title,content,pinned,archived,format,created_at,updated_at) VALUES ('old-memo','旧备忘','原有内容',0,0,'markdown','2026-09-01','2026-09-01')")
+                .execute(&mut connection).await.unwrap();
+            for migration in migrations().iter().filter(|item| item.version > 32) {
                 sqlx::raw_sql(migration.sql).execute(&mut connection).await.unwrap();
             }
             let contract: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='schema_contract'")
@@ -2304,9 +2373,15 @@ mod migration_upgrade_tests {
                 .fetch_one(&mut connection).await.unwrap();
             let note: String = sqlx::query_scalar("SELECT content FROM inspirations WHERE id='old-note'")
                 .fetch_one(&mut connection).await.unwrap();
-            assert_eq!(contract, "31");
+            let memo_kind: String = sqlx::query_scalar("SELECT kind FROM memos WHERE id='old-memo'")
+                .fetch_one(&mut connection).await.unwrap();
+            let flowcharts_table: String = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name='flowcharts'")
+                .fetch_one(&mut connection).await.unwrap();
+            assert_eq!(contract, "34");
             assert_eq!(task, "旧任务");
             assert_eq!(note, "旧灵感");
+            assert_eq!(memo_kind, "memo");
+            assert_eq!(flowcharts_table, "flowcharts");
         });
     }
 }

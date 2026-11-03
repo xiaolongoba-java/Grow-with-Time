@@ -19,7 +19,10 @@ const destinations: { id: NavId; label: string }[] = [
   { id: "growth", label: "打开成长目标" },
   { id: "daily-reflection", label: "打开今日拾光" },
   { id: "inspirations", label: "打开拾念箱" },
+  { id: "notes", label: "打开笔记" },
   { id: "memos", label: "打开备忘录" },
+  { id: "mind-maps", label: "打开思维导图" },
+  { id: "flowcharts", label: "打开流程图" },
   { id: "moment-timeline", label: "打开时光线" },
   { id: "habits", label: "打开习惯" },
   { id: "ledger", label: "打开账本" },
@@ -113,7 +116,7 @@ export function CommandPalette() {
   };
   const openResult = (result: LibrarySearchResult) => {
     if (result.kind === "task") selectTask(result.id);
-    else openSearchTarget({ kind: result.kind, id: result.id });
+    else openSearchTarget({ kind: result.kind, id: result.id, nodeId: result.nodeId });
     close();
   };
 
@@ -130,7 +133,7 @@ export function CommandPalette() {
           <input
             ref={inputRef}
             value={query}
-            placeholder="搜索任务、备忘录或拾念…"
+            placeholder="搜索任务、笔记、图表或拾念…"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || !query.trim() || searching) return;
@@ -176,7 +179,7 @@ export function CommandPalette() {
             >
               <span>{task.kind === "task" ? "○" : task.kind === "memo" ? "▤" : "✦"}</span>
               <strong>{task.title}</strong>
-              <small>{task.kind === "task" ? "任务" : task.kind === "memo" ? "备忘" : "拾念"}{task.archived ? " · 已归档" : ""}</small>
+              <small>{task.label ?? (task.kind === "task" ? "任务" : task.kind === "memo" ? "备忘" : "拾念")}{task.archived ? " · 已归档" : ""}</small>
             </button>
           ))}
           {!taskResults.length && query.trim() && !searching ? (

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppIcon } from "@/components/AppIcon";
-import { PageCloseButton } from "@/components/PageCloseButton";
 import { useAppStore } from "@/store/app";
 import {
   createFutureLetter,
@@ -354,7 +353,6 @@ function IdeasInboxPage({
           <b>{inboxCount}</b>
           <small>还未整理</small>
         </div>
-        <PageCloseButton />
       </header>
 
       <form
@@ -517,7 +515,7 @@ function IdeasInboxPage({
 }
 
 function PageHeading({ eyebrow, title, description, action, onAction }: { eyebrow: string; title: string; description: string; action?: string; onAction?: () => void }) {
-  return <header className="moment-page-heading"><div className="moment-heading-copy"><span>{eyebrow}</span><h2 tabIndex={-1}>{title}</h2><p>{description}</p></div><div className="moment-heading-actions">{action ? <button className="btn-primary" onClick={onAction}>{action}</button> : null}<PageCloseButton /></div></header>;
+  return <header className="moment-page-heading"><div className="moment-heading-copy"><span>{eyebrow}</span><h2 tabIndex={-1}>{title}</h2><p>{description}</p></div><div className="moment-heading-actions">{action ? <button className="btn-primary" onClick={onAction}>{action}</button> : null}</div></header>;
 }
 
 function EmptyMoment({ title, description, action, onAction }: { title: string; description: string; action: string; onAction: () => void }) {
@@ -527,7 +525,7 @@ function EmptyMoment({ title, description, action, onAction }: { title: string; 
 function TodayReflectionPage(props: { reflections: DailyReflection[]; today: string; summary: string; harvest: string; highlight: string; mood: string; tomorrow: string; dirty: boolean; busy: boolean; hasEntry: boolean; editing: boolean; onEdit:()=>void; onCancel:()=>void; onHarvest: (v:string)=>void; onHighlight:(v:string)=>void; onMood:(v:any)=>void; onTomorrow:(v:string)=>void; onSave:()=>Promise<void> }) {
   const day = new Date(`${props.today}T12:00:00`);
   return <main className="main-workspace moments-page reflection-page journal-page">
-    <header className="journal-page-head"><div><span>今日拾光</span><h2>{props.hasEntry ? "今天留下的这一页" : "今天，想留下些什么？"}</h2></div><div className="journal-page-head-actions"><p>{props.hasEntry ? "翻开今天，看看那些值得记住的小事。" : "不必写得完整，一句话也能让今天留下来。"}</p>{props.hasEntry && !props.editing ? <button className="moment-icon-button" aria-label="编辑今日拾光" title="编辑今日拾光" onClick={props.onEdit}><AppIcon name="edit" size={17} /></button> : null}<PageCloseButton /></div></header>
+    <header className="journal-page-head"><div><span>今日拾光</span><h2>{props.hasEntry ? "今天留下的这一页" : "今天，想留下些什么？"}</h2></div><div className="journal-page-head-actions"><p>{props.hasEntry ? "翻开今天，看看那些值得记住的小事。" : "不必写得完整，一句话也能让今天留下来。"}</p>{props.hasEntry && !props.editing ? <button className="moment-icon-button" aria-label="编辑今日拾光" title="编辑今日拾光" onClick={props.onEdit}><AppIcon name="edit" size={17} /></button> : null}</div></header>
     {!props.hasEntry && !props.editing ? <section className="journal-empty-cover"><span>{formatDay(props.today)}</span><strong>今天还是一张空白页</strong><p>等你愿意时，写下一点收获、一个瞬间，或一句给明天的话。</p><button className="btn-primary" onClick={props.onEdit}>写下今天</button></section> : <article className={`journal-book ${props.editing ? "is-editing" : "is-reading"}`} data-mood={props.mood}>
       <aside className="journal-left-page">
         <div className="journal-date-card"><strong>{String(day.getDate()).padStart(2,"0")}</strong><div><span>{day.toLocaleDateString("zh-CN", { month: "long" })}</span><small>{day.toLocaleDateString("zh-CN", { weekday: "long", year: "numeric" })}</small></div></div>

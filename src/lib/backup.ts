@@ -1,6 +1,9 @@
 import type { BackupPayload, Task, TaskPriority, TaskStatus } from "@/types";
+import { parseMindNode } from "@/lib/mindMap";
+import { parseFlowGraph } from "@/lib/flowchart";
+import { inspectKnowledgeBackup } from "@/lib/knowledgeBackup";
 
-export const BACKUP_PAYLOAD_VERSIONS = [2, 3, 4, 5, 6, 7, 8, 9] as const;
+export const BACKUP_PAYLOAD_VERSIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] as const;
 
 const LEGACY_KARMA_SETTING_KEYS = [
   "karma",
@@ -116,6 +119,12 @@ export function validateBackupPayload(payload: unknown): BackupPayload {
   if (missingCollections.length) {
     throw new Error(`备份缺少必要数据集合：${missingCollections.join("、")}`);
   }
+  if (data.mindMaps !== undefined && !Array.isArray(data.mindMaps)) {
+    throw new Error("思维导图备份格式无效");
+  }
+  if (data.flowcharts !== undefined && !Array.isArray(data.flowcharts)) {
+    throw new Error("流程图备份格式无效");
+  }
   if (!data.settings || typeof data.settings !== "object") {
     throw new Error("备份缺少设置数据");
   }
@@ -151,13 +160,31 @@ function collectIds(items: { id?: string }[] | undefined, label: string, errors:
 }
 
 export function inspectBackupPayload(payload: BackupPayload): BackupIntegrityReport {
-  const errors: string[] = [];
+  const errors: string[] = inspectKnowledgeBackup(payload);
   const warnings: string[] = [];
   const taskIds = collectIds(payload.tasks, "任务", errors);
   const tagIds = collectIds(payload.tags, "标签", errors);
   const projectIds = collectIds(payload.projects, "项目", errors);
   const goalIds = collectIds(payload.goals, "成长目标", errors);
   const habitIds = collectIds(payload.habits, "习惯", errors);
+  collectIds(payload.mindMaps, "思维导图", errors);
+  for (const map of payload.mindMaps ?? []) {
+    if (!map || typeof map.title !== "string" || typeof map.root_json !== "string") {
+      errors.push(`思维导图 ${map?.id ?? "?"} 的标题或内容无效`);
+      continue;
+    }
+    try { parseMindNode(map.root_json); }
+    catch { errors.push(`思维导图 ${map.id} 的节点结构无效`); }
+  }
+  collectIds(payload.flowcharts, "流程图", errors);
+  for (const chart of payload.flowcharts ?? []) {
+    if (!chart || typeof chart.title !== "string" || typeof chart.graph_json !== "string") {
+      errors.push(`流程图 ${chart?.id ?? "?"} 的标题或内容无效`);
+      continue;
+    }
+    try { parseFlowGraph(chart.graph_json); }
+    catch { errors.push(`流程图 ${chart.id} 的节点结构无效`); }
+  }
   const exceptionKeys = new Set<string>();
   for (const item of payload.habitExceptions ?? []) {
     if (!habitIds.has(item.habit_id)) errors.push(`习惯请假 ${item.id} 引用了不存在的习惯`);
@@ -325,6 +352,9 @@ export function summarizeBackupRestore(payload: BackupPayload): string {
     `习惯：${payload.habits?.length ?? 0} 个`,
   ];
   if (has("goals")) lines.push(`成长目标：${payload.goals?.length ?? 0} 个`);
+  if (has("knowledgeNotebooks")) lines.push(`思序资料库：${payload.knowledgeNotebooks?.length ?? 0} 个笔记本 · ${payload.knowledgeAssets?.length ?? 0} 个附件 · ${payload.knowledgeLinks?.length ?? 0} 条关联`);
+  if (has("mindMaps")) lines.push(`思维导图：${payload.mindMaps?.length ?? 0} 张`);
+  if (has("flowcharts")) lines.push(`流程图：${payload.flowcharts?.length ?? 0} 张`);
   if (has("dailyReflections") || has("inspirations") || has("futureLetters") || has("anniversaries")) {
     lines.push(
       `拾光：回望 ${payload.dailyReflections?.length ?? 0} · 拾念 ${payload.inspirations?.length ?? 0} · 未来信 ${payload.futureLetters?.length ?? 0} · 纪念日 ${payload.anniversaries?.length ?? 0}`,
@@ -343,6 +373,8 @@ export function summarizeBackupRestore(payload: BackupPayload): string {
     keep.push("拾光记录");
   }
   if (!has("timers")) keep.push("循环提醒");
+  if (!has("mindMaps")) keep.push("思维导图");
+  if (!has("flowcharts")) keep.push("流程图");
   if (keep.length) {
     lines.push("", `以下数据备份中未包含，将保留当前内容：${keep.join("、")}`);
   }

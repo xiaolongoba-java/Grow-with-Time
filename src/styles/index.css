@@ -22,3 +22,13 @@
 @import "./parts/polish-09-shortcut-dock.css";
 @import "./parts/polish-09-brand-mark.css";
 @import "./parts/global-11-ledger.css";
+@import "./parts/global-12-knowledge.css";
+@import "./parts/global-13-knowledge-refresh.css";
+@import "./parts/global-14-diagram-workbench.css";
+@import "./parts/global-15-writing-workbench.css";
+
+@import "./parts/global-16-knowledge-library.css";
+
+@import "./parts/global-17-sixu-authoring.css";
+@import "./parts/global-18-mind-appearance.css";
+@import "./parts/global-19-module-workspaces.css";

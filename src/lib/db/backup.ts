@@ -6,6 +6,7 @@ import type {
   Milestone,
   Project,
   TaskEvent,
+  KnowledgeNotebook, KnowledgeMetadata, KnowledgeAsset, KnowledgeLink,
 } from "@/types";
 import { nowIso } from "@/lib/dates";
 import { invoke } from "@tauri-apps/api/core";
@@ -21,6 +22,8 @@ import {
   fetchTags,
 } from "./taxonomy";
 import { fetchMemos } from "./memos";
+import { fetchMindMaps } from "./mindMaps";
+import { fetchFlowcharts } from "./flowcharts";
 import { fetchTimers } from "./timers";
 import {
   addGoalEntry,
@@ -63,6 +66,12 @@ export async function exportBackup(): Promise<BackupPayload> {
   const habitChecks = await fetchHabitChecks(db);
   const habitExceptions = await db.select<Record<string, unknown>[]>("SELECT * FROM habit_exceptions");
   const memos = await fetchMemos({ archived: "all" }, db);
+  const mindMaps = await fetchMindMaps(db);
+  const flowcharts = await fetchFlowcharts(db);
+  const knowledgeNotebooks = await db.select<KnowledgeNotebook[]>("SELECT * FROM knowledge_notebooks");
+  const knowledgeMetadata = await db.select<KnowledgeMetadata[]>("SELECT * FROM knowledge_metadata");
+  const knowledgeAssets = await db.select<KnowledgeAsset[]>("SELECT * FROM knowledge_assets");
+  const knowledgeLinks = await db.select<KnowledgeLink[]>("SELECT * FROM knowledge_links");
   const projects = await db.select<Project[]>("SELECT * FROM projects");
   const taskTemplates = await fetchTaskTemplates(db);
   const notifications = await db.select<AppNotification[]>(
@@ -99,7 +108,7 @@ export async function exportBackup(): Promise<BackupPayload> {
   const settings = sanitizePortableSettings(await getAllSettings(db));
 
   return {
-    version: 9,
+    version: 13,
     exportedAt: nowIso(),
     tasks,
     tags,
@@ -110,6 +119,9 @@ export async function exportBackup(): Promise<BackupPayload> {
     habitChecks,
     habitExceptions: habitExceptions as unknown as BackupPayload["habitExceptions"],
     memos,
+    mindMaps,
+    flowcharts,
+    knowledgeNotebooks, knowledgeMetadata, knowledgeAssets, knowledgeLinks,
     projects,
     taskTemplates,
     notifications,
@@ -201,6 +213,12 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
     await db.execute("DELETE FROM task_planning_metadata");
     await db.execute("DELETE FROM tasks");
     if (has("memos")) await db.execute("DELETE FROM memos");
+    if (has("mindMaps")) await db.execute("DELETE FROM mind_maps");
+    if (has("flowcharts")) await db.execute("DELETE FROM flowcharts");
+    if (has("knowledgeNotebooks")) await db.execute("DELETE FROM knowledge_notebooks");
+    if (has("knowledgeMetadata")) await db.execute("DELETE FROM knowledge_metadata");
+    if (has("knowledgeAssets")) await db.execute("DELETE FROM knowledge_assets");
+    if (has("knowledgeLinks")) await db.execute("DELETE FROM knowledge_links");
     if (has("notifications")) await db.execute("DELETE FROM app_notifications");
     if (has("taskTemplates")) await db.execute("DELETE FROM task_templates");
     if (has("projects")) await db.execute("DELETE FROM projects");
@@ -338,7 +356,7 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
   }
   for (const m of payload.memos ?? []) {
     await db.execute(
-      "INSERT INTO memos (id, title, content, pinned, archived, format, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+      "INSERT INTO memos (id, title, content, pinned, archived, format, created_at, updated_at, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
       [
         m.id,
         m.title ?? "",
@@ -348,9 +366,33 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
         m.format === "richtext" ? "richtext" : "markdown",
         m.created_at,
         m.updated_at,
+        m.kind === "note" ? "note" : "memo",
       ],
     );
   }
+  for (const map of payload.mindMaps ?? []) {
+    await db.execute(
+      "INSERT INTO mind_maps(id,title,root_json,pinned,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6)",
+      [map.id, map.title, map.root_json, map.pinned ? 1 : 0, map.created_at, map.updated_at],
+    );
+  }
+  for (const chart of payload.flowcharts ?? []) {
+    await db.execute(
+      "INSERT INTO flowcharts(id,title,graph_json,created_at,updated_at) VALUES($1,$2,$3,$4,$5)",
+      [chart.id, chart.title, chart.graph_json, chart.created_at, chart.updated_at],
+    );
+  }
+  for (const n of payload.knowledgeNotebooks ?? []) await db.execute("INSERT INTO knowledge_notebooks(id,name,created_at) VALUES($1,$2,$3)", [n.id,n.name,n.created_at]);
+  for (const m of payload.knowledgeMetadata ?? []) await db.execute("INSERT INTO knowledge_metadata(owner_kind,owner_id,notebook_id,tags_json) VALUES($1,$2,$3,$4)", [m.owner_kind,m.owner_id,m.notebook_id,m.tags_json]);
+  for (const a of payload.knowledgeAssets ?? []) await db.execute("INSERT INTO knowledge_assets(id,owner_kind,owner_id,name,mime,size,data_url,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [a.id,a.owner_kind,a.owner_id,a.name,a.mime,a.size,a.data_url,a.created_at]);
+  for (const l of payload.knowledgeLinks ?? []) await db.execute("INSERT INTO knowledge_links(id,source_kind,source_id,target_kind,target_id,created_at) VALUES($1,$2,$3,$4,$5,$6)", [l.id,l.source_kind,l.source_id,l.target_kind,l.target_id,l.created_at]);
+  // Keep omitted collections from legacy backups, but remove orphan references.
+  for (const [kind, table] of [["memo","memos"],["mind-map","mind_maps"],["flowchart","flowcharts"]] as const) {
+    for (const child of ["knowledge_metadata","knowledge_assets"]) await db.execute("DELETE FROM " + child + " WHERE owner_kind=$1 AND owner_id NOT IN (SELECT id FROM " + table + ")", [kind]);
+    await db.execute("DELETE FROM knowledge_links WHERE (source_kind=$1 AND source_id NOT IN (SELECT id FROM " + table + ")) OR (target_kind=$1 AND target_id NOT IN (SELECT id FROM " + table + "))", [kind]);
+  }
+  await db.execute("DELETE FROM knowledge_links WHERE (source_kind='task' AND source_id NOT IN (SELECT id FROM tasks)) OR (target_kind='task' AND target_id NOT IN (SELECT id FROM tasks))");
+  await db.execute("UPDATE knowledge_metadata SET notebook_id=NULL WHERE notebook_id NOT IN (SELECT id FROM knowledge_notebooks)");
   for (const project of payload.projects ?? []) {
     await db.execute(
       `INSERT INTO projects
@@ -369,6 +411,7 @@ export async function importBackup(raw: BackupPayload): Promise<void> {
       ],
     );
   }
+  await db.execute("DELETE FROM knowledge_links WHERE (source_kind='project' AND source_id NOT IN (SELECT id FROM projects)) OR (target_kind='project' AND target_id NOT IN (SELECT id FROM projects))");
   for (const template of payload.taskTemplates ?? []) {
     await db.execute(
       `INSERT INTO task_templates

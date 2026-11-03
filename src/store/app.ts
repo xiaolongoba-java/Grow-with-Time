@@ -74,7 +74,7 @@ interface AppStore {
   dateScope: DateScope;
   calendarCursor: string;
   selectedTaskId: string | null;
-  searchTarget: { kind: "memo" | "inspiration"; id: string } | null;
+  searchTarget: import("@/types").SearchTarget | null;
   detailPreferEdit: boolean;
   createTaskOpen: boolean;
   activeTagId: string | null;
@@ -108,7 +108,7 @@ interface AppStore {
   setDateScope: (scope: DateScope) => void;
   setCalendarCursor: (date: string) => void;
   selectTask: (id: string | null, opts?: { edit?: boolean }) => void;
-  openSearchTarget: (target: { kind: "memo" | "inspiration"; id: string }) => void;
+  openSearchTarget: (target: import("@/types").SearchTarget) => void;
   clearSearchTarget: () => void;
   openCreateTask: () => void;
   closeCreateTask: () => void;
@@ -421,8 +421,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       detailPreferEdit: Boolean(opts?.edit),
     }),
   openSearchTarget: (searchTarget) => {
-    get().setNav(searchTarget.kind === "memo" ? "memos" : "inspirations");
-    if (get().nav === (searchTarget.kind === "memo" ? "memos" : "inspirations")) set({ searchTarget });
+    const targetNav = searchTarget.kind === "memo" ? "memos" : searchTarget.kind === "mind-map" ? "mind-maps" : searchTarget.kind === "flowchart" ? "flowcharts" : searchTarget.kind === "project" ? "projects" : "inspirations";
+    get().setNav(targetNav);
+    if (get().nav === targetNav) set({ searchTarget });
   },
   clearSearchTarget: () => set({ searchTarget: null }),
   openCreateTask: () => set({ createTaskOpen: true, selectedTaskId: null }),

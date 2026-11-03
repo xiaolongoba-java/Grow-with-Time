@@ -6,10 +6,32 @@ import { AppIcon, type AppIconName } from "@/components/AppIcon";
 import { isActiveTask, isInboxTask } from "@/lib/tasks";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { toggleDesktopWidgets } from "@/lib/desktopWidgets";
+import { getWorkspaceModule, workspaceModules, type WorkspaceModuleId } from "@/lib/moduleNavigation";
 
 type NavSidebarProps = {
   onCollapse?: () => void;
 };
+
+function ModuleNavGroup({ moduleId }: { moduleId: WorkspaceModuleId }) {
+  const nav = useAppStore((s) => s.nav);
+  const setNav = useAppStore((s) => s.setNav);
+  const module = workspaceModules[moduleId];
+  const active = getWorkspaceModule(nav) === moduleId;
+  const [open, setOpen] = useState(active);
+  const submenuId = `nav-${moduleId}-submenu`;
+  return <>
+    <div className="nav-section-label">{module.label}</div>
+    <button type="button" className={`nav-item nav-group-trigger ${active ? "active" : ""}`} aria-label={`${open ? "收起" : "展开"}${module.label}菜单`} aria-expanded={open} aria-controls={submenuId} onClick={() => setOpen((value) => !value)}>
+      <span className="nav-item-label"><AppIcon name={module.icon} size={17} />{module.label}</span>
+      <span className="nav-group-chevron" aria-hidden="true">{open ? "−" : "+"}</span>
+    </button>
+    {open ? <div className="nav-subgroup" id={submenuId}>
+      {module.pages.map((page) => <button key={page.id} type="button" className={`nav-item ${nav === page.id ? "active" : ""}`} aria-current={nav === page.id ? "page" : undefined} onClick={() => setNav(page.id)}>
+        <span className="nav-item-label"><AppIcon name={page.icon} size={17} />{page.label}</span>
+      </button>)}
+    </div> : null}
+  </>;
+}
 
 export function NavSidebar({ onCollapse }: NavSidebarProps) {
   const nav = useAppStore((s) => s.nav);
@@ -35,8 +57,7 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
   const [draft, setDraft] = useState("");
   const [tagName, setTagName] = useState("");
   const [hints, setHints] = useState<string[]>([]);
-  const [momentsOpen, setMomentsOpen] = useState(["daily-reflection", "moment-timeline", "inspirations", "future-letters", "anniversaries"].includes(nav));
-  const [moreOpen, setMoreOpen] = useState(["all", "habits", "reminders", "review", "memos", "projects", "toolbox"].includes(nav));
+  const [moreOpen, setMoreOpen] = useState(["all", "habits", "reminders", "review", "projects", "toolbox"].includes(nav));
   const draftRef = useRef<HTMLInputElement>(null);
 
   const counts = useMemo(() => {
@@ -160,32 +181,9 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
       >
         <span className="nav-item-label"><AppIcon name="layers" size={17} />工具箱</span>
       </button>
-      <div className="nav-section-label">观流账本</div>
-      <button type="button" className={`nav-item ${nav === "ledger" ? "active" : ""}`} onClick={() => setNav("ledger")}>
-        <span className="nav-item-label"><AppIcon name="wallet" size={17} />收支总览</span>
-      </button>
-      <button type="button" className={`nav-item ${nav === "ledger-budget" ? "active" : ""}`} onClick={() => setNav("ledger-budget")}>
-        <span className="nav-item-label"><AppIcon name="budget" size={17} />预算</span>
-      </button>
-      <div className="nav-section-label">拾光</div>
-      <button type="button" className={`nav-item nav-group-trigger ${["daily-reflection", "moment-timeline", "inspirations", "future-letters", "anniversaries"].includes(nav) ? "active" : ""}`} aria-expanded={momentsOpen} onClick={() => { setMomentsOpen((value) => !value); if (!["daily-reflection", "moment-timeline", "inspirations", "future-letters", "anniversaries"].includes(nav)) setNav("daily-reflection"); }}>
-        <span className="nav-item-label"><AppIcon name="sparkle" size={17} />拾光</span><span className="nav-group-chevron">{momentsOpen ? "−" : "+"}</span>
-      </button>
-      {momentsOpen ? <div className="nav-subgroup">
-      {(
-        [
-          ["daily-reflection", "今日拾光", "today"],
-          ["moment-timeline", "时光线", "review"],
-          ["inspirations", "拾念箱", "memo"],
-          ["future-letters", "拾光变迁", "review"],
-          ["anniversaries", "纪念日", "heart"],
-        ] as const
-      ).map(([id, label, icon]) => (
-        <button key={id} type="button" className={`nav-item ${nav === id ? "active" : ""}`} onClick={() => setNav(id)}>
-          <span className="nav-item-label"><AppIcon name={icon} size={17} />{label}</span>
-        </button>
-      ))}
-      </div> : null}
+      <ModuleNavGroup moduleId="knowledge" />
+      <ModuleNavGroup moduleId="ledger" />
+      <ModuleNavGroup moduleId="moments" />
 
       <button type="button" className="nav-more-trigger" aria-expanded={moreOpen} onClick={() => setMoreOpen((value) => !value)}><span>更多</span><span>{moreOpen ? "收起" : "展开"}</span></button>
       {moreOpen ? <div className="nav-more-content">
@@ -204,13 +202,6 @@ export function NavSidebar({ onCollapse }: NavSidebarProps) {
           <span className="nav-item-label"><AppIcon name={icon} size={17} />{label}</span>
         </button>
       ))}
-      <button
-        type="button"
-        className={`nav-item ${nav === "memos" ? "active" : ""}`}
-        onClick={() => setNav("memos")}
-      >
-        <span className="nav-item-label"><AppIcon name="memo" size={17} />备忘录</span>
-      </button>
       <button
         type="button"
         className={`nav-item ${nav === "projects" ? "active" : ""}`}

@@ -53,6 +53,8 @@ describe("backup coverage", () => {
       "habit_exceptions",
       "ledger_recurring",
       "ledger_recurring_occurrences",
+      "mind_maps",
+      "flowcharts",
     ]) {
       expect(source).toContain(`SELECT * FROM ${table}`);
       expect(source).toContain(`INSERT INTO ${table}`);
@@ -63,7 +65,7 @@ describe("backup coverage", () => {
     expect(source).toContain("goal_contribution");
     expect(source).toContain("task.flexible ?? 1");
     expect(source).toContain("schedule_locked");
-    expect(source).toContain("version: 9");
+    expect(source).toContain("version: 13");
     expect(source).toContain("ledgerTransactions");
     expect(source).toContain("DELETE FROM goal_entries WHERE source_type IN ('task','habit')");
     expect(source).not.toContain("karmaLedger");
@@ -86,6 +88,16 @@ describe("backup coverage", () => {
 });
 
 describe("backup pure helpers", () => {
+  it("accepts valid local mind maps and rejects broken trees", () => {
+    const map = { id: "map-1", title: "计划", root_json: JSON.stringify({ id: "root", text: "计划", children: [] }), pinned: 0, created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z" };
+    expect(validateBackupPayload(minimalPayload({ version: 10, mindMaps: [map] })).mindMaps).toHaveLength(1);
+    expect(() => validateBackupPayload(minimalPayload({ version: 10, mindMaps: [{ ...map, root_json: "{}" }] }))).toThrow(/思维导图/);
+  });
+  it("accepts local flowcharts and rejects broken connections", () => {
+    const chart = { id: "flow-1", title: "流程", graph_json: JSON.stringify({ nodes: [{ id: "a", kind: "start", label: "开始", x: 40, y: 40 }], edges: [] }), created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z" };
+    expect(validateBackupPayload(minimalPayload({ version: 11, flowcharts: [chart] })).flowcharts).toHaveLength(1);
+    expect(() => validateBackupPayload(minimalPayload({ version: 11, flowcharts: [{ ...chart, graph_json: JSON.stringify({ nodes: [], edges: [{ id: "e", from: "a", to: "b" }] }) }] }))).toThrow(/流程图/);
+  });
   it("keeps only portable settings and never imports AI connection details", () => {
     expect(sanitizePortableSettings({
       theme: "dark",

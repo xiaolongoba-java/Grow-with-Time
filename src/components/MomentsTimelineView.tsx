@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageCloseButton } from "@/components/PageCloseButton";
 import { fetchDailyReflections, fetchFocusSessions, fetchInspirations } from "@/lib/db";
 import { localDateKey } from "@/lib/growth";
 import { stripInspirationMarkup } from "@/lib/moments";
@@ -44,7 +43,7 @@ export function MomentsTimelineView() {
     if (entry.kind === "reflection") setNav("daily-reflection");
   };
   return <main className="main-workspace moments-page moments-timeline-page">
-    <header className="moment-page-heading"><div className="moment-heading-copy"><span>拾光 · 时间线</span><h2>留下的片段</h2><p>念头、日记、完成的事和专注，按时间放在一起。</p></div><PageCloseButton /></header>
+    <header className="moment-page-heading"><div className="moment-heading-copy"><span>拾光 · 时间线</span><h2>留下的片段</h2><p>念头、日记、完成的事和专注，按时间放在一起。</p></div></header>
     <nav className="moments-timeline-filters" aria-label="筛选时间线">{(["all", "idea", "reflection", "task", "focus"] as const).map((kind) => <button type="button" key={kind} className={filter === kind ? "is-active" : ""} onClick={() => setFilter(kind)}>{kind === "all" ? "全部" : LABELS[kind]}</button>)}</nav>
     {groups.length ? <div className="moments-timeline-groups">{groups.map(([date, items]) => <section key={date}><h3>{date}</h3><ol>{items.map((entry) => <li key={`${entry.kind}:${entry.id}`} className={`is-${entry.kind}`}><span className="moment-timeline-kind">{LABELS[entry.kind]}</span><div><button type="button" onClick={() => openEntry(entry)}>{privacyMode ? `${LABELS[entry.kind]}内容已隐藏` : entry.title}</button><small>{privacyMode ? "无痕模式已开启" : entry.detail}</small>{!privacyMode && entry.url ? <a href={entry.url} target="_blank" rel="noreferrer">查看来源 ↗</a> : null}</div></li>)}</ol></section>)}</div> : <p className="review-soft-empty">这里还没有记录。记下一念或完成一件事后，会从这里开始生长。</p>}
   </main>;

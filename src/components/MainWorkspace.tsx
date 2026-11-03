@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useAppStore } from "@/store/app";
+import { ModuleWorkspace } from "@/components/ModuleWorkspace";
+import { getWorkspaceModule } from "@/lib/moduleNavigation";
 import {
   filterTasksByStatus,
   filterTasksByView,
@@ -68,29 +70,18 @@ const MemosView = lazy(() =>
     default: module.MemosView,
   })),
 );
+const QuickMemosView = lazy(() => import("@/components/QuickMemosView").then((module) => ({ default: module.QuickMemosView })));
+const MindMapsView = lazy(() => import("@/components/MindMapsView").then((module) => ({ default: module.MindMapsView })));
+const FlowchartsView = lazy(() => import("@/components/FlowchartsView").then((module) => ({ default: module.FlowchartsView })));
 const GrowthView = lazy(() =>
   import("@/components/GrowthView").then((module) => ({
     default: module.GrowthView,
-  })),
-);
-const MomentsView = lazy(() =>
-  import("@/components/MomentsView").then((module) => ({ default: module.MomentsView })),
-);
-const MomentsTimelineView = lazy(() =>
-  import("@/components/MomentsTimelineView").then((module) => ({ default: module.MomentsTimelineView })),
-);
-const AnniversariesView = lazy(() =>
-  import("@/components/AnniversariesView").then((module) => ({
-    default: module.AnniversariesView,
   })),
 );
 const ToolboxView = lazy(() =>
   import("@/components/ToolboxView").then((module) => ({
     default: module.ToolboxView,
   })),
-);
-const LedgerView = lazy(() =>
-  import("@/components/LedgerView").then((module) => ({ default: module.LedgerView })),
 );
 
 function BoardView({ tasks }: { tasks: Task[] }) {
@@ -1821,24 +1812,18 @@ export function MainWorkspace() {
     );
   }
   if (nav === "growth") return <Suspense fallback={<div className="empty-state">正在加载成长数据…</div>}><GrowthView /></Suspense>;
-  if (nav === "daily-reflection") return <Suspense fallback={<div className="empty-state">正在打开今日拾光…</div>}><MomentsView mode="today" /></Suspense>;
-  if (nav === "moment-timeline") return <Suspense fallback={<div className="empty-state">正在打开时光线…</div>}><MomentsTimelineView /></Suspense>;
-  if (nav === "inspirations") return <Suspense fallback={<div className="empty-state">正在打开拾念箱…</div>}><MomentsView mode="ideas" /></Suspense>;
-  if (nav === "future-letters") return <Suspense fallback={<div className="empty-state">正在打开拾光变迁…</div>}><MomentsView mode="letters" /></Suspense>;
-  if (nav === "anniversaries") {
+  const workspaceModule = getWorkspaceModule(nav);
+  if (workspaceModule === "moments" || workspaceModule === "ledger") return <ModuleWorkspace moduleId={workspaceModule} />;
+  if (nav === "memos") return <Suspense fallback={<div className="empty-state">正在加载备忘录…</div>}><QuickMemosView /></Suspense>;
+  if (nav === "notes") {
     return (
-      <Suspense fallback={<div className="empty-state">正在打开纪念日…</div>}>
-        <AnniversariesView />
+      <Suspense fallback={<div className="empty-state">正在加载笔记…</div>}>
+        <MemosView kind="note" />
       </Suspense>
     );
   }
-  if (nav === "memos") {
-    return (
-      <Suspense fallback={<div className="empty-state">正在加载备忘录…</div>}>
-        <MemosView />
-      </Suspense>
-    );
-  }
+  if (nav === "mind-maps") return <Suspense fallback={<div className="empty-state">正在加载思维导图…</div>}><MindMapsView /></Suspense>;
+  if (nav === "flowcharts") return <Suspense fallback={<div className="empty-state">正在加载流程图…</div>}><FlowchartsView /></Suspense>;
   if (nav === "projects") {
     return (
       <Suspense fallback={<div className="empty-state">正在打开项目…</div>}>
@@ -1852,9 +1837,6 @@ export function MainWorkspace() {
         <ToolboxView />
       </Suspense>
     );
-  }
-  if (nav === "ledger" || nav === "ledger-budget") {
-    return <Suspense fallback={<div className="empty-state">正在打开观流账本…</div>}><LedgerView mode={nav === "ledger-budget" ? "budget" : "ledger"} /></Suspense>;
   }
   if (nav === "trash") {
     return (

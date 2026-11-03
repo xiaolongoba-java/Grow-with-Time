@@ -11,8 +11,10 @@ import {
 import { DesktopNotificationCards } from "@/components/DesktopNotificationCards";
 import { NavSidebar } from "@/components/NavSidebar";
 import { MainWorkspace } from "@/components/MainWorkspace";
+import { getWorkspaceModule } from "@/lib/moduleNavigation";
 import { TodayTimeline } from "@/components/TodayTimeline";
 import { DetailDrawer } from "@/components/DetailDrawer";
+import { KnowledgeLibrary } from "@/components/KnowledgeLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { FocusRecoveryDialog } from "@/components/FocusRecoveryDialog";
@@ -886,6 +888,7 @@ export function MainApp() {
 
   const detailOpen = Boolean(selectedTaskId);
   const toggleNav = () => setNavCollapsed((v) => !v);
+  const moduleWorkspace = Boolean(getWorkspaceModule(nav));
 
   return (
     <div className="app-root" data-privacy={settings.privacyMode ? "on" : "off"}>
@@ -896,12 +899,12 @@ export function MainApp() {
         </button>
       ) : null}
       <div
-        className={`app-body ${detailOpen ? "detail-open" : ""} ${navCollapsed ? "nav-collapsed" : ""}`}
+        className={`app-body ${detailOpen ? "detail-open" : ""} ${navCollapsed ? "nav-collapsed" : ""} ${moduleWorkspace ? "module-focus" : ""}`}
       >
         <NavSidebar onCollapse={() => setNavCollapsed(true)} />
         <MainWorkspace />
         {detailOpen ? <DetailDrawer /> : null}
-        {navCollapsed ? (
+        {navCollapsed && !moduleWorkspace ? (
           <button
             type="button"
             className="nav-edge-expand"
@@ -913,8 +916,8 @@ export function MainApp() {
           </button>
         ) : null}
       </div>
-      {!detailOpen ? <TodayTimeline /> : null}
-      <CommandPalette />
+      {!detailOpen && !moduleWorkspace ? <TodayTimeline /> : null}
+      <CommandPalette /><KnowledgeLibrary />
       {createTaskOpen ? <CreateTaskDialog /> : null}
       <FocusRecoveryDialog />
       <MorningPlanDialog />
